@@ -75,3 +75,33 @@ Die Seite lädt keine externen Schriften und keine Tracker.
 
 - Die Ergebnisse werden auf dem Handy geprüft. Die Lösungen liegen dort verschlüsselt vor, sind für sehr findige Schüler aber auslesbar.
 - Die Seite funktioniert nur online über die GitHub-Pages-Adresse. In einer Vorschau oder als lokale Datei zeigt sie einen Hinweis statt des QR-Codes.
+
+---
+
+# Begleit-App zum Fachbuch-Begleitheft (Kap. 1–5)
+
+**Adresse für Schüler:** <https://2rtvsk95n8-cpu.github.io/aufgabenrallye/arbeitsheft.html>
+**Lehreransicht:** <https://2rtvsk95n8-cpu.github.io/aufgabenrallye/arbeitsheft.html?lehrer>
+
+Die App gehört zum Arbeitsheft „Begleitheft zum Fachbuch, Kapitel 1 bis 5“ (Anlagenmechaniker SHK, BBS Ammerland).
+Das Heft wird als PDF auf dem iPad mit Stift oder Finger bearbeitet; QR-Codes und „▶ App“-Links im Heft öffnen die passende Stelle der App (`#k=2` für ein Kapitel, `#a=2.4.1` für einen Abschnitt).
+
+## Für Schüler (ohne Anmeldung)
+- Aufgaben abhaken: offen – in Arbeit – erledigt. Der Stand bleibt nur auf dem eigenen Gerät gespeichert.
+- Drei Hilfe-Stufen je Aufgabe: **Fundstelle** (Abschnitt im Fachbuch, Tabellenbuch), **Suchbegriffe** aus dem Fachbuch-Abschnitt, **Denkanstoß**.
+  Stufe 1 ist immer frei, Stufe 2 und 3 sowie die Ergebnisprüfung nach einmaliger Eingabe des Klassen-Passworts.
+- Rechenergebnisse prüfen (Komma oder Punkt, Einheit darf mit eingegeben werden).
+- Lösungen erscheinen erst, wenn die Lehrkraft ein Kapitel freigibt oder einen Lösungscode nennt.
+
+## Live-Raum (nur wenn die Lehrkraft es möchte)
+- Lehrkraft öffnet `arbeitsheft.html?lehrer`, meldet sich mit dem Lehrer-Passwort aus dem Lösungsheft an und zeigt den QR-Code.
+- Schüler scannen, tragen ihren Vornamen ein und wählen ein Pseudonym.
+- Die Lehrkraft sieht die Übersicht Schüler × Aufgaben, die Hilfeampel (rot = „Lehrkraft fragen“ oder zwei falsche Ergebnisse), die Top 5 und kann Lösungen je Kapitel freigeben oder einen Hinweis an alle senden.
+- Beamer-Ansicht: QR-Code, Fortschritt je Abschnitt ohne Namen, Top 5 mit Pseudonymen.
+
+## Datenschutz und Daten
+- Der Vorname wird mit dem Schlüssel des Lehrer-Browsers verschlüsselt, die Klasse sieht nur Pseudonyme.
+- Hilfen, Ergebnisse und Lösungen liegen AES-verschlüsselt in der Seite (Klassen-Passwort bzw. Lösungscode je Kapitel).
+  Freigaben im Live-Raum werden mit dem Klassen-Passwort verschlüsselt verschickt.
+- Zugangsdaten stehen im Lösungsheft (Teil für Lehrkräfte), nicht in diesem Repository.
+- Server und Firewall-Hinweise wie bei der Aufgabenrallye (oben).
