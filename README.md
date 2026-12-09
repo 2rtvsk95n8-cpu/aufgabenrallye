@@ -93,11 +93,13 @@ Das Heft wird als PDF auf dem iPad mit Stift oder Finger bearbeitet; QR-Codes un
 - Rechenergebnisse prüfen (Komma oder Punkt, Einheit darf mit eingegeben werden).
 - Lösungen erscheinen erst, wenn die Lehrkraft ein Kapitel freigibt oder einen Lösungscode nennt.
 
-## Live-Raum (nur wenn die Lehrkraft es möchte)
-- Lehrkraft öffnet `arbeitsheft.html?lehrer`, meldet sich mit dem Lehrer-Passwort aus dem Lösungsheft an und zeigt den QR-Code.
-- Schüler scannen, tragen ihren Vornamen ein und wählen ein Pseudonym.
-- Die Lehrkraft sieht die Übersicht Schüler × Aufgaben, die Hilfeampel (rot = „Lehrkraft fragen“ oder zwei falsche Ergebnisse), die Top 5 und kann Lösungen je Kapitel freigeben oder einen Hinweis an alle senden.
-- Beamer-Ansicht: QR-Code, Fortschritt je Abschnitt ohne Namen, Top 5 mit Pseudonymen.
+## Klasse und Arbeitsstand (Lehreransicht)
+- Lehrkraft öffnet `arbeitsheft.html?lehrer`, meldet sich mit dem Lehrer-Passwort aus dem Lösungsheft an und legt eine Klasse an (z. B. „AMS 1a“). Jede Klasse bekommt einen Klassencode mit QR-Code; mehrere Klassen sind möglich.
+- Schüler geben beim ersten Start der App ihren Vornamen und den Klassencode ein (oder scannen den QR-Code).
+- **Klassenübersicht:** erledigte Aufgaben je Kapitel und gesamt, richtige Rechenergebnisse, genutzte Hilfen, „braucht Hilfe“, zuletzt aktiv. Klick auf einen Namen zeigt alle Aufgaben einzeln. Export als CSV (Excel).
+- **Kapitel im Detail:** Matrix Schüler × Aufgaben mit Hilfeampel; Klick zeigt Aufgabe, Hilfen und Lösung.
+- Lösungen je Kapitel freigeben, „Hinweis an alle“, Beamer-Ansicht mit QR-Code, Fortschritt je Abschnitt und Top 5 (Pseudonyme).
+- Der Stand wird übertragen, sobald das Schülergerät online ist, und bleibt im Browser der Lehrkraft gespeichert. Er ist an das Gerät des Schülers gebunden.
 
 ## Datenschutz und Daten
 - Der Vorname wird mit dem Schlüssel des Lehrer-Browsers verschlüsselt, die Klasse sieht nur Pseudonyme.
