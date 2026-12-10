@@ -130,6 +130,7 @@ button.linkbtn:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
 .sq{display:flex;flex-wrap:wrap;gap:3px}.sq i{font-style:normal;font-size:11px;width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;color:var(--soft)}
 .sq i.g{background:var(--ok);color:#fff;border-color:var(--ok)}.sq i.y{background:var(--amb);color:#fff;border-color:var(--amb)}.sq i.r{background:var(--bad);color:#fff;border-color:var(--bad)}
 #tView button{min-height:38px}
+.netl{list-style:none;padding:0;margin:6px 0}.netl li{padding:3px 0}details.netd{margin:6px 0}details.netd summary{cursor:pointer;color:var(--blue)}
 .login label{display:block;margin:12px 0 4px;font-weight:600}.login input{width:100%}.login .seg{margin:6px 0 2px;display:flex}.login .seg button{flex:1}.login .seg button.on{background:var(--blue);color:#fff}.login h1{margin-bottom:6px}
 .tgrid.wide{grid-template-columns:1fr}.tgrid.wide .side{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start}.tgrid.wide .side>.card{margin-top:0!important}
 .ov td.kc.tot{min-width:120px}.ov td.kc.tot .bar{height:9px}.ov td.kc{white-space:nowrap}.ov table{width:100%}
@@ -145,9 +146,10 @@ details.kapd{border-top:1px solid var(--line);padding:6px 0}details.kapd>summary
 const PSEUDOS = ['Adler','Bär','Biber','Bison','Dachs','Delfin','Elch','Eule','Falke','Fuchs','Gecko','Gepard','Hirsch','Igel','Ibis','Kojote','Kondor','Kranich','Lama','Leguan','Luchs','Marder','Möwe','Orca','Otter','Panther','Pinguin','Puma','Rabe','Robbe','Specht','Tiger','Uhu','Wal','Wiesel','Wolf','Yak','Zebra','Koala','Hai'];
 /* ---------- Server (öffentliche MQTT-Broker über WebSocket) ---------- */
 const BROKERS = [
- {name:'HiveMQ (Port 8884)', url:'wss://broker.hivemq.com:8884/mqtt'},
- {name:'EMQX (Port 8084)', url:'wss://broker.emqx.io:8084/mqtt'},
- {name:'Eclipse (Port 443)', url:'wss://mqtt.eclipseprojects.io:443/mqtt'}
+ {name:'Eclipse (Port 443)', host:'mqtt.eclipseprojects.io', url:'wss://mqtt.eclipseprojects.io:443/mqtt'},
+ {name:'TBMQ (Port 443)', host:'demo.tbmq.io', url:'wss://demo.tbmq.io:443/mqtt', user:'demo'},
+ {name:'HiveMQ (Port 8884)', host:'broker.hivemq.com', url:'wss://broker.hivemq.com:8884/mqtt'},
+ {name:'EMQX (Port 8084)', host:'broker.emqx.io', url:'wss://broker.emqx.io:8084/mqtt'}
 ];
 const TESTSRV = (new URLSearchParams(location.search).get('srv')||'').match(/^wss?:\/\/[^\s]+$/)?.[0]||'';
 const SERVERS = TESTSRV?[{name:'Test',url:TESTSRV}]:BROKERS;
@@ -196,7 +198,7 @@ const QR = (text,el)=>{const m=window.makeQR(text),n=m.length,q=2;let d='';
 
 /* ---------- Minimaler MQTT-3.1.1-Client (QoS 0, retained) ---------- */
 class Mqtt{
-  constructor(url,onMsg,onStatus){this.url=url;this.onMsg=onMsg;this.onStatus=onStatus;this.subs=new Set();this.queue=new Map();this.ok=false;this.buf=new Uint8Array(0);this.pid=1;this.delay=1000;this.closed=false;this.enc=new TextEncoder();this.dec=new TextDecoder();this.open();}
+  constructor(url,onMsg,onStatus,user){this.user=user||'';this.url=url;this.onMsg=onMsg;this.onStatus=onStatus;this.subs=new Set();this.queue=new Map();this.ok=false;this.buf=new Uint8Array(0);this.pid=1;this.delay=1000;this.closed=false;this.enc=new TextEncoder();this.dec=new TextDecoder();this.open();}
   str(s){const b=this.enc.encode(s);return [b.length>>8,b.length&255,...b];}
   pkt(h,body){const len=[];let x=body.length;do{let d=x%128;x=Math.floor(x/128);if(x>0)d|=128;len.push(d);}while(x>0);return new Uint8Array([h,...len,...body]);}
   send(p){try{this.ws.send(p)}catch(e){}}
@@ -204,7 +206,7 @@ class Mqtt{
     this.onStatus(false);
     try{this.ws=new WebSocket(this.url,'mqtt');}catch(e){this.retry();return;}
     this.ws.binaryType='arraybuffer';
-    this.ws.onopen=()=>{this.send(this.pkt(0x10,[...this.str('MQTT'),4,2,0,30,...this.str('rr'+rid(12))]));};
+    this.ws.onopen=()=>{this.send(this.pkt(0x10,[...this.str('MQTT'),4,this.user?0x82:2,0,30,...this.str('rr'+rid(12)),...(this.user?this.str(this.user):[])]));};
     this.ws.onmessage=e=>this.data(new Uint8Array(e.data));
     this.ws.onclose=()=>{this.ok=false;clearInterval(this.ping);this.onStatus(false);if(!this.closed)this.retry();};
     this.ws.onerror=()=>{};
@@ -236,11 +238,12 @@ class Mqtt{
 }
 /* Alle Server gleichzeitig nutzen: kein Umschalten, QR-Code bleibt fest */
 class Multi{
-  constructor(onMsg,onStatus){this.st=SERVERS.map(()=>false);this.cs=SERVERS.map((b,i)=>new Mqtt(b.url,onMsg,on=>{this.st[i]=on;onStatus(this.st.slice());}));}
+  constructor(onMsg,onStatus){this.st=SERVERS.map(()=>false);this.cs=SERVERS.map((b,i)=>new Mqtt(b.url,(t,p)=>onMsg(t,p,i),on=>{this.st[i]=on;onStatus(this.st.slice());},b.user));}
   get ok(){return this.st.some(Boolean);}
   sub(t){this.cs.forEach(c=>c.sub(t));}
   pub(t,p,r){this.cs.forEach(c=>c.pub(t,p,r));}
   close(){this.cs.forEach(c=>c.close());}
+  pubTo(i,t,p,r){const c=this.cs[i];if(c)c.pub(t,p,r);}
 }
 
 /* ================= Begleitheft-App ================= */
@@ -290,6 +293,17 @@ const rawKey = K => crypto.subtle.importKey('raw', unb64(K), 'AES-GCM', false, [
 async function wrapPin(K, pin) { const salt = crypto.getRandomValues(new Uint8Array(16)); const box = await aesEnc(await pinKey(pin, salt), unb64(K)); return { s: b64(salt), i: box.i, c: box.c }; }
 async function unwrapPin(wp, pin) { return b64(await aesDec(await pinKey(pin, unb64(wp.s)), wp)); }
 const newPin = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.getRandomValues(new Uint8Array(7)), x => A[x % A.length]).join(''); };
+/* ---------- Verbindungstest ---------- */
+function netList(c) {
+  const st = c ? c.st : SERVERS.map(() => false), n = st.filter(Boolean).length;
+  return '<ul class="netl">' + SERVERS.map((b, i) => '<li><span class="dot' + (st[i] ? ' on' : '') + '" style="display:inline-block"></span> ' + esc(b.name) + ' <span class="muted small">' + esc(b.host || '') + '</span> – ' + (st[i] ? '<b style="color:var(--ok)">verbunden</b>' : '<span class="muted">nicht erreichbar</span>') + '</li>').join('') + '</ul>' +
+    (PREVIEW ? '<p class="small muted">In der Vorschau gibt es keine Verbindung.</p>' : n ? '<p class="small">' + (st[0] || st[1] ? 'Alles in Ordnung: Für die App reicht ein verbundener Server.' : 'Die App funktioniert. Im Schulnetz sind meist nur die Server mit Port 443 erreichbar.') + '</p>' :
+    '<p class="small"><b>Keine Verbindung.</b> Prüfen Sie das WLAN. Im Schulnetz muss die IT Verbindungen (WebSocket über HTTPS, Port 443) zu <b>mqtt.eclipseprojects.io</b> und <b>demo.tbmq.io</b> erlauben. Bis dahin wird Ihr Stand auf dem Gerät gespeichert und später übertragen.</p>');
+}
+function netDialog(c, teacher) {
+  dlg('<div class="row" style="justify-content:space-between;align-items:flex-start"><h2>Verbindung prüfen</h2><button class="small ghost" data-close>✕ Schließen</button></div><p class="small muted">Die App nutzt mehrere Server gleichzeitig. Daten gehen an alle erreichbaren Server; ein verbundener Server genügt.</p><div id="netList">' + netList(c) + '</div>' +
+    (teacher ? '<p class="small muted">Für die IT der Schule: Die App braucht ausgehende WebSocket-Verbindungen (wss) über Port 443 zu mqtt.eclipseprojects.io und demo.tbmq.io, optional über Port 8884 zu broker.hivemq.com und über Port 8084 zu broker.emqx.io. Die Seite selbst liegt auf 2rtvsk95n8-cpu.github.io.</p>' : ''));
+}
 function badges(t) {
   return (t.q ? '<span class="badge bq">Buchfrage ' + esc(t.q) + '</span>' : '') + (t.tb ? '<span class="badge btb">Tabellenbuch</span>' : '') + (t.gp ? '<span class="badge bgp">Prüfungsnah</span>' : '');
 }
@@ -568,7 +582,7 @@ function student() {
   function accountDialog() {
     dlg('<div class="row" style="justify-content:space-between;align-items:flex-start"><h2>Mein Konto</h2><button class="small ghost" data-close>✕ Schließen</button></div>' +
       '<p>Angemeldet als <b>' + esc(ACC.user) + '</b>. In der Top 5 erscheinen Sie als <b>' + esc(ME.ps || '…') + '</b>.</p>' +
-      '<p class="small muted" id="syncInfo">' + syncText() + '</p>' +
+      '<p class="small muted" id="syncInfo">' + syncText() + '</p><details class="netd"><summary class="small">Verbindung prüfen</summary><div id="netList">' + netList(client) + '</div></details>' +
       '<div class="top5" id="dTop"></div><div class="row" style="margin-top:12px"><button class="ghost" id="acPw">Passwort ändern</button><button class="ghost" id="acOut">Abmelden</button></div>', d => {
       top5(d.querySelector('#dTop'));
       d.querySelector('#acPw').onclick = () => { d.remove(); pwDialog(); };
@@ -591,7 +605,7 @@ function student() {
   function netDot(st) { const d = document.getElementById('sDot'); if (d) { d.classList.toggle('on', !!(client && client.ok)); d.title = syncText(); } }
   function connect() {
     if (client) client.close();
-    client = new Multi(onMsg, () => { netDot(); if (client && client.ok) publish(); });
+    client = new Multi(onMsg, () => { netDot(); const nd = document.getElementById('netList'); if (nd) nd.innerHTML = netList(client); if (client && client.ok) publish(); });
     client.sub(base() + 'c'); client.sub(base() + 't'); client.sub(base() + 'p/+'); client.sub(base() + 's/' + ACC.id);
   }
   function publishSoon() { clearTimeout(pubT); pubT = setTimeout(publish, 1200); }
@@ -638,7 +652,7 @@ function student() {
 function teacher() {
   let saved = store.get('fbh_teacher2') || {}, T = null, client = null, KEYS = null;
   let pub = new Map(), priv = new Map();
-  let cfg = null, detail = null, view = 'ov', sortBy = 'name', topT = 0, lastTop = '', rT = 0, sT = 0, bT = 0, TB = {}, seenB = new Set(), repT = 0;
+  let cfg = null, detail = null, view = 'ov', sortBy = 'name', topT = 0, lastTop = '', rT = 0, sT = 0, bT = 0, TB = {}, seenB = new Map(), repT = 0;
   const app = document.getElementById('app');
   const base = () => PREFIX + DATA.room + '/';
   const KIDS = KAP.map(k => k.secs.flatMap(s => s.tasks.map(t => t.t)));
@@ -658,7 +672,7 @@ function teacher() {
     TB = store.get('fbh_tb2') || {};
     save2(); layout();
     if (!PREVIEW) {
-      client = new Multi(onMsg, st => { const n = st.filter(Boolean).length; const dd = document.getElementById('tDot'); if (dd) dd.classList.toggle('on', n > 0); const s = document.getElementById('tStat'); if (s) s.textContent = n ? 'verbunden' : 'verbinde …'; if (n) { pubCfg(); clearTimeout(repT); repT = setTimeout(republish, 8000); } });
+      client = new Multi(onMsg, st => { const n = st.filter(Boolean).length; const dd = document.getElementById('tDot'); if (dd) dd.classList.toggle('on', n > 0); const s = document.getElementById('tStat'); if (s) s.textContent = n ? 'verbunden (' + n + ' von ' + SERVERS.length + ' Servern)' : 'verbinde …'; const nd = document.getElementById('netList'); if (nd) nd.innerHTML = netList(client); if (n) { pubCfg(); clearTimeout(repT); repT = setTimeout(republish, 8000); } });
       client.sub(base() + 'p/+'); client.sub(base() + 'k/+'); client.sub(base() + 's/+');
     }
     pubCfg();
@@ -666,7 +680,7 @@ function teacher() {
   function persist() { saved.cfg = cfg; save2(); }
   // Konten-Sicherungen der Schüler: verschlüsselt, nur zum Wiederherstellen auf dem Server
   function persistTB() { clearTimeout(bT); bT = setTimeout(() => store.set('fbh_tb2', TB), 900); }
-  function republish() { if (!client) return; for (const id in TB) if (!seenB.has(id)) client.pub(base() + 's/' + id, TB[id], true); }
+  function republish() { if (!client) return; for (const id in TB) for (let i = 0; i < SERVERS.length; i++) { const sn = seenB.get(id); if (client.st[i] && !(sn && sn.has(i))) client.pubTo(i, base() + 's/' + id, TB[id], true); } }
   const blobNewer = (a, b) => !b || (a.u || 0) > (b.u || 0) || (a.pv || 0) > (b.pv || 0);
   function persistData() { clearTimeout(sT); sT = setTimeout(() => { saved.data = { pub: Object.fromEntries(pub), priv: Object.fromEntries(priv) }; save2(); }, 700); }
   function login() {
@@ -715,7 +729,7 @@ function teacher() {
   }
   function layout() {
     const opts = [['', 'Alle Schüler']].concat(saved.groups.map(g => [g, g]), [['-', 'ohne Klasse'], ['+', '＋ Neue Klasse …']]);
-    app.innerHTML = '<div class="top"><div class="in" style="max-width:1400px"><div class="ttl"><h1>Begleitheft · Lehrkraft</h1><small><span class="dot" id="tDot" style="display:inline-block"></span> <span id="tStat">' + (PREVIEW ? 'Vorschau ohne Netz' : 'verbinde …') + '</span> · <span id="tCount"></span></small></div>' +
+    app.innerHTML = '<div class="top"><div class="in" style="max-width:1400px"><div class="ttl"><h1>Begleitheft · Lehrkraft</h1><small><button class="linkbtn small" id="tNet" title="Verbindung prüfen"><span class="dot" id="tDot" style="display:inline-block"></span> <span id="tStat">' + (PREVIEW ? 'Vorschau ohne Netz' : 'verbinde …') + '</span></button> · <span id="tCount"></span></small></div>' +
       '<div class="row"><label class="small muted" for="tGrp">Anzeigen</label><select id="tGrp">' + opts.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === saved.grp ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>' +
       '<button class="ghost small" id="bMan">Verwalten</button><button class="ghost small" id="bData">Zugangsdaten</button></div></div>' +
       '<div class="in" style="max-width:1400px;padding-top:0"><nav class="chips" id="tView">' + [['ov', 'Übersicht'], ['mx', 'Kapitel im Detail'], ['beam', 'Beamer']].map(([v, l]) => '<button data-v="' + v + '" class="' + (v === view ? 'on' : '') + '">' + l + '</button>').join('') +
@@ -723,6 +737,7 @@ function teacher() {
       '<main class="wrapT" id="tMain"></main>';
     document.getElementById('tGrp').onchange = e => { const v = e.target.value; if (v === '+') { e.target.value = saved.grp; return groupDialog(); } saved.grp = v; save2(); renderMain(); };
     document.getElementById('bMan').onclick = manageDialog;
+    document.getElementById('tNet').onclick = () => netDialog(client, true);
     document.getElementById('tView').onclick = e => { const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.v) { view = b.dataset.v; document.querySelectorAll('#tView button[data-v]').forEach(x => x.classList.toggle('on', x === b)); }
       else if (b.dataset.k) { cfg.kap = +b.dataset.k; document.querySelectorAll('#tView button[data-k]').forEach(x => x.classList.toggle('on', x === b)); pubCfg(); }
@@ -777,7 +792,7 @@ function teacher() {
     if (!bl || !bl.wt) return dlg('<h2>Zurücksetzen nicht möglich</h2><p>Für dieses Konto liegt noch keine Sicherung mit Ihrem Schlüssel vor. Bitten Sie ' + esc(p.vn || p.ps) + ', die App einmal online zu öffnen, und versuchen Sie es danach noch einmal.</p><button data-close>OK</button>');
     try {
       const o = await open_(await deriveKey(KEYS.priv, bl.wt.pk), bl.wt.box); const pin = newPin();
-      bl.wp = await wrapPin(o.k, pin); bl.pv = Date.now(); const j = JSON.stringify(bl); TB[id] = j; seenB.add(id); store.set('fbh_tb2', TB);
+      bl.wp = await wrapPin(o.k, pin); bl.pv = Date.now(); const j = JSON.stringify(bl); TB[id] = j; seenB.set(id, new Set(SERVERS.map((_, i) => i))); store.set('fbh_tb2', TB);
       client && client.pub(base() + 's/' + id, j, true);
       dlg('<h2>Neues Passwort</h2><p>Neues Passwort für <b>' + esc(p.vn || p.ps) + '</b>:</p><p class="code" style="font-size:30px;letter-spacing:.08em">' + esc(pin) + '</p><p class="small muted">Der Arbeitsstand bleibt erhalten. Die Schülerin oder der Schüler meldet sich mit diesem Passwort an und kann es unter „Mein Konto“ ändern.</p><button data-close>OK</button>');
     } catch (e) { dlg('<h2>Zurücksetzen nicht möglich</h2><p>Die Sicherung dieses Kontos ließ sich nicht öffnen.</p><button data-close>OK</button>'); }
@@ -795,7 +810,7 @@ function teacher() {
         for (const id in (o.pub || {})) { const a = o.pub[id], b = pub.get(id); if (!b || (a.u || 0) > (b.u || 0)) pub.set(id, a); }
         for (const id in (o.priv || {})) if (!priv.has(id)) priv.set(id, o.priv[id]);
         for (const id in (o.tb || {})) { try { if (blobNewer(JSON.parse(o.tb[id]), TB[id] ? JSON.parse(TB[id]) : null)) TB[id] = o.tb[id]; } catch (e) {} }
-        store.set('fbh_tb2', TB); save2(); persistData(); seenB = new Set(); republish(); renderMain();
+        store.set('fbh_tb2', TB); save2(); persistData(); seenB = new Map(); republish(); renderMain();
         dlg('<h2>Sicherung eingespielt</h2><p>' + Object.keys(o.tb || {}).length + ' Konten und ' + Object.keys(o.pub || {}).length + ' Arbeitsstände wurden übernommen.</p><button data-close>OK</button>');
       } catch (e) { dlg('<h2>Datei nicht erkannt</h2><p>Bitte eine Sicherungsdatei des Begleithefts wählen.</p><button data-close>OK</button>'); } };
     r.readAsText(file);
@@ -868,9 +883,9 @@ function teacher() {
   function computeTop() { return people().filter(p => (p.n || 0) + (p.k || 0) > 0).sort((a, b) => (b.n || 0) - (a.n || 0) || (b.k || 0) - (a.k || 0) || (a.u || 0) - (b.u || 0)).slice(0, 5); }
   function topHtml(pseudo) { const t = computeTop(); return t.length ? t.map((p, i) => '<div class="prow"><div class="rk">' + (i + 1) + '</div><div>' + (pseudo ? esc(p.ps) : nameOf(p)) + '</div><div class="muted small">' + (p.n || 0) + ' erledigt' + (p.k ? ' · ' + p.k + ' Ergebnisse' : '') + '</div></div>').join('') : '<p class="muted small">Noch keine Einträge.</p>'; }
   function pubTop() { clearTimeout(topT); topT = setTimeout(() => { const t = computeTop().map(p => ({ dn: p.ps, n: p.n || 0, k: p.k || 0 })); const j = JSON.stringify(t); if (j !== lastTop) { lastTop = j; client && client.pub(base() + 't', j, true); } }, 600); }
-  async function onMsg(t, p) {
+  async function onMsg(t, p, bi) {
     const b = base(); if (!t.startsWith(b)) return;
-    if (t.startsWith(b + 's/')) { const id = t.slice(b.length + 2); if (!p) return; try { const d = JSON.parse(p); const old = TB[id] ? JSON.parse(TB[id]) : null; if (d && d.wp && d.d) { if (blobNewer(d, old)) { TB[id] = p; persistTB(); } if (!old || !blobNewer(old, d)) seenB.add(id); } } catch (e) {} return; }
+    if (t.startsWith(b + 's/')) { const id = t.slice(b.length + 2); if (!p) return; try { const d = JSON.parse(p); const old = TB[id] ? JSON.parse(TB[id]) : null; if (d && d.wp && d.d) { if (blobNewer(d, old)) { TB[id] = p; persistTB(); seenB.set(id, new Set()); } if (!old || !blobNewer(old, d)) { if (!seenB.has(id)) seenB.set(id, new Set()); seenB.get(id).add(bi); } } } catch (e) {} return; }
     if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) pub.delete(id); else { try { const d = JSON.parse(p); const old = pub.get(id); if (d && typeof d === 'object' && d.ps && (!old || (+d.u || 0) >= (old.u || 0))) pub.set(id, { ps: String(d.ps).slice(0, 20), j: +d.j || 0, am: d.am || {}, hh: d.hh || {}, n: +d.n || 0, k: +d.k || 0, u: +d.u || 0, last: String(d.last || '').slice(0, 16) }); } catch (e) {} } persistData(); scheduleRender(); pubTop(); }
     else if (t.startsWith(b + 'k/')) { const id = t.slice(b.length + 2); if (!p) { priv.delete(id); persistData(); return; } try { const d = JSON.parse(p); const key = await deriveKey(KEYS.priv, d.pk); const o = await open_(key, d.box); priv.set(id, { vn: String(o.vn || '').slice(0, 40) }); persistData(); scheduleRender(); } catch (e) {} }
   }

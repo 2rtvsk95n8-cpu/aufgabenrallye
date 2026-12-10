@@ -111,3 +111,16 @@ Das Heft wird als PDF auf dem iPad mit Stift oder Finger bearbeitet; QR-Codes un
   Freigaben im Live-Raum werden mit dem Klassen-Passwort verschlüsselt verschickt.
 - Zugangsdaten stehen im Lösungsheft (Teil für Lehrkräfte), nicht in diesem Repository.
 - Server und Firewall-Hinweise wie bei der Aufgabenrallye (oben).
+
+## Server und Schulnetz (Begleit-App)
+Die Begleit-App nutzt vier öffentliche MQTT-Server gleichzeitig; ein erreichbarer Server genügt:
+
+| Server | Adresse | Port |
+|---|---|---|
+| Eclipse | `wss://mqtt.eclipseprojects.io/mqtt` | 443 |
+| TBMQ (Live-Demo) | `wss://demo.tbmq.io/mqtt` (Benutzer `demo`) | 443 |
+| HiveMQ | `wss://broker.hivemq.com:8884/mqtt` | 8884 |
+| EMQX | `wss://broker.emqx.io:8084/mqtt` | 8084 |
+
+Schulnetze lassen meist nur Port 443 durch; die beiden ersten Server laufen über diesen Port. Falls trotzdem keine Verbindung zustande kommt, muss die IT ausgehende WebSocket-Verbindungen (wss) über Port 443 zu `mqtt.eclipseprojects.io` und `demo.tbmq.io` erlauben. In der App zeigt „Mein Konto → Verbindung prüfen“ bzw. in der Lehreransicht ein Klick auf den Verbindungsstatus, welche Server erreichbar sind.
+Die Lehreransicht stellt Konten, die auf einem Server fehlen, gezielt auf diesem Server wieder ein.
