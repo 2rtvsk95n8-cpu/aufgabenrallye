@@ -130,6 +130,9 @@ button.linkbtn:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
 .sq{display:flex;flex-wrap:wrap;gap:3px}.sq i{font-style:normal;font-size:11px;width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;color:var(--soft)}
 .sq i.g{background:var(--ok);color:#fff;border-color:var(--ok)}.sq i.y{background:var(--amb);color:#fff;border-color:var(--amb)}.sq i.r{background:var(--bad);color:#fff;border-color:var(--bad)}
 #tView button{min-height:38px}
+.login label{display:block;margin:12px 0 4px;font-weight:600}.login input{width:100%}.login .seg{margin:6px 0 2px;display:flex}.login .seg button{flex:1}.login .seg button.on{background:var(--blue);color:#fff}.login h1{margin-bottom:6px}
+.tgrid.wide{grid-template-columns:1fr}.tgrid.wide .side{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start}.tgrid.wide .side>.card{margin-top:0!important}
+.ov td.kc.tot{min-width:120px}.ov td.kc.tot .bar{height:9px}.ov td.kc{white-space:nowrap}.ov table{width:100%}
 details.kapd{border-top:1px solid var(--line);padding:6px 0}details.kapd>summary{cursor:pointer;padding:4px 0}
 </style>
 </head>
@@ -276,6 +279,17 @@ function whint(v, ref) {
     if (Math.abs(r - 1) < 0.08) return 'Knapp daneben – prüfen Sie Rundung, Tabellenwerte und Zwischenergebnisse.'; }
   return 'Leider nicht richtig. Rechnen Sie noch einmal nach.';
 }
+/* ---------- Konten: Schlüssel und Verschlüsselung ---------- */
+const b64L = u => { const a = new Uint8Array(u); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+const normUser = u => String(u || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, ' ').trim();
+const accId = async (room, user) => (await sha('fbh-acc|' + norm(room) + '|' + normUser(user))).slice(0, 20);
+async function pinKey(pin, salt) { const b = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(pin)), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, b, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
+async function aesEnc(key, bytes) { const iv = crypto.getRandomValues(new Uint8Array(12)); return { i: b64(iv), c: b64L(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes)) }; }
+async function aesDec(key, box) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.i) }, key, unb64(box.c))); }
+const rawKey = K => crypto.subtle.importKey('raw', unb64(K), 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function wrapPin(K, pin) { const salt = crypto.getRandomValues(new Uint8Array(16)); const box = await aesEnc(await pinKey(pin, salt), unb64(K)); return { s: b64(salt), i: box.i, c: box.c }; }
+async function unwrapPin(wp, pin) { return b64(await aesDec(await pinKey(pin, unb64(wp.s)), wp)); }
+const newPin = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.getRandomValues(new Uint8Array(7)), x => A[x % A.length]).join(''); };
 function badges(t) {
   return (t.q ? '<span class="badge bq">Buchfrage ' + esc(t.q) + '</span>' : '') + (t.tb ? '<span class="badge btb">Tabellenbuch</span>' : '') + (t.gp ? '<span class="badge bgp">Prüfungsnah</span>' : '');
 }
@@ -289,14 +303,18 @@ function dlg(html, onOpen) {
 function student() {
   const params = new URLSearchParams(location.search);
   const ROOMQ = (params.get('raum') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const SRVQ = TESTSRV ? '&srv=' + encodeURIComponent(TESTSRV) : '';
-  let ME = store.get('fbh_me') || {};
-  ME = Object.assign({ id: rid(10), st: {}, rel: {}, pw: '', vn: '', ps: '', room: '', jt: 0, lastK: 1, open: {} }, ME);
-  const save = () => { ME.u = Date.now(); store.set('fbh_me', ME); };
-  save();
-  let client = null, CFG = null, AESK = null, AESPK = '', TOP = [], others = new Map(), pubT = 0, curK = 1;
-  const base = () => PREFIX + ME.room + '/';
-  const live = () => !!(ME.room && ME.jt);
+  let ACC = store.get('fbh_acc');            // angemeldetes Konto: {room, user, id, K, wp, pv}
+  let ME = null;
+  const blankMe = () => ({ st: {}, rel: {}, pw: '', ps: '', jt: 0, lastK: 1, open: {}, u: 0, last: '' });
+  function loadMe() {
+    ME = Object.assign(blankMe(), store.get('fbh_st_' + ACC.id) || {});
+    ME.room = ACC.room; ME.vn = ACC.user; ME.id = ACC.id; if (!ME.jt) ME.jt = Date.now();
+  }
+  const keepLocal = () => { if (ACC) store.set('fbh_st_' + ACC.id, ME); };
+  const save = () => { ME.u = Date.now(); keepLocal(); };
+  let client = null, CFG = null, AESK = null, AESPK = '', TOP = [], others = new Map(), pubT = 0, curK = 1, lastSync = 0;
+  const base = () => PREFIX + ACC.room + '/';
+  const live = () => !!ACC;
   const stOf = tid => ME.st[tid] || (ME.st[tid] = { s: 0, h: 0, w: {}, ok: {}, help: 0 });
 
   function ampel(tid) {
@@ -311,13 +329,18 @@ function student() {
   const doneIn = ids => ids.filter(id => ME.st[id] && ME.st[id].s === 2).length;
 
   async function boot() {
-    if (ME.pw && hasCrypto) { try { HINTS = await dec(ME.pw, DATA.A); } catch (e) { ME.pw = ''; save(); } }
+    window.addEventListener('hashchange', () => { if (ACC) route(); });
+    if (!ACC || !ACC.K) return loginScreen(ROOMQ);
+    if (ROOMQ && ROOMQ !== ACC.room) return loginScreen(ROOMQ, 'Dieser Link gehört zu Klasse ' + ROOMQ + '. Melden Sie sich dort an oder legen Sie ein Konto an.');
+    await afterLogin();
+  }
+  async function afterLogin() {
+    loadMe();
+    if (ROOMQ) history.replaceState(null, '', APPURL + location.hash);
+    if (ME.pw && hasCrypto) { try { HINTS = await dec(ME.pw, DATA.A); } catch (e) { ME.pw = ''; } }
     if (hasCrypto) for (const k in ME.rel) await tryRelease(k, ME.rel[k]);
-    if (ME.room && !ME.jt) { ME.jt = Date.now(); save(); }
     render(); route();
-    if (!ME.vn || (ROOMQ && ROOMQ !== ME.room)) welcomeDialog(ROOMQ);
-    else if (ME.room && !PREVIEW) connect();
-    window.addEventListener('hashchange', route);
+    if (!PREVIEW) connect();
   }
 
   function render() {
@@ -326,15 +349,15 @@ function student() {
       '<div class="top"><div class="in">' +
       '<div class="ttl"><h1>Begleitheft SHK</h1><small>Fachbuch Kap. 1–5 · <span id="prog">' + dn + ' von ' + all + ' Aufgaben erledigt</span></small><div class="bar" style="margin-top:4px"><i id="progbar" style="width:' + (100 * dn / all).toFixed(1) + '%"></i></div></div>' +
       '<div class="row">' +
-      (live() ? '<span class="pill"><span class="dot" id="sDot"></span>' + esc(ME.vn) + ' · Klasse ' + esc(ME.room) + '</span>' : '') +
+      '<span class="pill"><span class="dot" id="sDot"></span>' + esc(ACC.user) + ' · Klasse ' + esc(ACC.room) + '</span>' +
       '<button class="ghost small" id="bUnlock">' + (HINTS ? '🔓 Hilfen frei' : '🔒 Klassen-Passwort') + '</button>' +
-      '<button class="ghost small" id="bLive">' + (live() ? 'Klasse' : 'Klasse beitreten') + '</button></div>' +
+      '<button class="ghost small" id="bLive">Mein Konto</button></div>' +
       '</div><div class="in" style="padding-top:0"><nav class="chips" id="chips" aria-label="Kapitel">' +
       KAP.map(k => '<button data-k="' + k.nr + '" class="' + (k.nr === curK ? 'on' : '') + '">Kap. ' + k.nr + '</button>').join('') +
       '</nav></div></div><main class="wrap" id="main"></main>';
     document.getElementById('chips').onclick = e => { const b = e.target.closest('button[data-k]'); if (b) { location.hash = 'k=' + b.dataset.k; } };
     document.getElementById('bUnlock').onclick = unlockDialog;
-    document.getElementById('bLive').onclick = () => live() ? liveDialog() : welcomeDialog('');
+    document.getElementById('bLive').onclick = accountDialog;
     document.getElementById('main').addEventListener('click', onClick);
     document.getElementById('main').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.res input')) { e.preventDefault(); check(e.target.dataset.t, +e.target.dataset.i); } });
     document.getElementById('main').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.sec')) { ME.open[d.dataset.s] = d.open ? 1 : 0; if (!d.open) delete ME.open[d.dataset.s]; save(); if (d.open && !d.dataset.r) fillSec(d); } }, true);
@@ -359,7 +382,6 @@ function student() {
       '<div class="row small muted"><span>' + dn + ' / ' + ids.length + ' erledigt</span></div><div class="bar" style="margin:4px 0 10px"><i style="width:' + (100 * dn / ids.length).toFixed(1) + '%"></i></div>';
     if (CFG && CFG.msg && CFG.msg.t) h += '<div class="banner"><b>Hinweis Ihrer Lehrkraft:</b><div class="msg">' + esc(CFG.msg.t) + '</div></div>';
     if (CFG && CFG.kap && CFG.kap !== k) h += '<div class="banner small">Ihre Lehrkraft arbeitet gerade mit <a href="#k=' + CFG.kap + '">Kapitel ' + CFG.kap + '</a>.</div>';
-    if (!live()) h += '<div class="banner small">Sie sind noch keiner Klasse beigetreten. Ihre Lehrkraft sieht Ihren Arbeitsstand erst, wenn Sie den Klassencode eingeben. <button class="small" data-act="join">Klasse beitreten</button></div>';
     if (!HINTS) h += '<div class="lock">🔒 Hilfe 1 (Fundstelle) ist immer frei. Für Suchbegriffe, Denkanstöße und die Ergebnisprüfung geben Sie einmal das <b>Klassen-Passwort</b> ein. <button class="small" data-act="unlock">Passwort eingeben</button></div>';
     if (!SOLS[k]) h += '<div class="lock">Lösungen zu Kapitel ' + k + ' sind noch gesperrt. Ihre Lehrkraft gibt sie frei oder nennt Ihnen einen Lösungscode. <button class="small ghost" data-act="code" data-k="' + k + '">Lösungscode eingeben</button></div>';
     for (const s of K.secs) {
@@ -406,6 +428,7 @@ function student() {
     const el = document.getElementById('t-' + cssid(tid)); if (el) el.outerHTML = card(TASK[tid]);
     const s = TASK[tid].sec, d = document.getElementById('s-' + cssid(s));
     if (d) { const ids = SEC[s].tasks.map(t => t.t), sd = doneIn(ids); d.querySelector('.cnt').textContent = sd + '/' + ids.length; d.classList.toggle('done', sd === ids.length); }
+    if (ME.st[tid]) ME.st[tid].t = Date.now(); ME.last = tid;
     head(); save(); publishSoon();
   }
   function onClick(e) {
@@ -416,7 +439,7 @@ function student() {
     else if (act === 'chk') check(tid, +b.dataset.i);
     else if (act === 'unlock') unlockDialog();
     else if (act === 'code') solDialog(+b.dataset.k);
-    else if (act === 'join') welcomeDialog('');
+
   }
   function check(tid, i) {
     if (!HINTS) return unlockDialog();
@@ -444,70 +467,159 @@ function student() {
       d.querySelector('#scOk').onclick = go; d.querySelector('#sc').onkeydown = e => { if (e.key === 'Enter') go(); };
     });
   }
-  function takenPs() { const s = new Set(); for (const [id, p] of others) if (id !== ME.id && p.ps) s.add(p.ps); return s; }
+  function takenPs() { const s = new Set(); for (const [id, p] of others) if (id !== ACC.id && p.ps) s.add(p.ps); return s; }
   function pickPs() { const t = takenPs(); const free = PSEUDOS.filter(n => !t.has(n)); const pool = free.length ? free : PSEUDOS; return pool[Math.floor(Math.random() * pool.length)]; }
-  // Erster Start und Klassenbeitritt: Vorname + Klassencode der Lehrkraft
-  function welcomeDialog(code) {
-    const first = !ME.vn;
-    dlg('<h2>' + (first ? 'Willkommen im Begleitheft' : 'Klasse beitreten') + '</h2>' +
-      '<p class="muted small">Geben Sie Ihren Vornamen und den Klassencode Ihrer Lehrkraft ein. Dann sieht Ihre Lehrkraft, wie weit Sie sind und wo Sie Hilfe brauchen. Ihren Vornamen sieht nur die Lehrkraft (verschlüsselt), in der Klasse erscheinen Sie mit einem Pseudonym.</p>' +
-      '<label for="vn">Vorname</label><input id="vn" autocomplete="given-name" value="' + esc(ME.vn) + '">' +
-      '<label for="rc">Klassencode</label><input id="rc" autocomplete="off" autocapitalize="characters" value="' + esc(code || ME.room) + '" placeholder="steht am Beamer oder kommt per QR-Code">' +
-      '<div class="err" id="wErr"></div><div class="row" style="margin-top:10px"><button id="wOk">Speichern</button>' + (first ? '' : '<button class="ghost" data-close>Abbrechen</button>') + '</div>', d => {
-      if (first) d.addEventListener('click', e => { if (e.target === d) e.stopImmediatePropagation(); }, true);
-      const go = () => {
-        const vn = d.querySelector('#vn').value.trim().slice(0, 40), rc = norm(d.querySelector('#rc').value);
-        if (!vn) { d.querySelector('#wErr').textContent = 'Bitte tragen Sie Ihren Vornamen ein.'; return; }
-        if (rc && rc.length < 4) { d.querySelector('#wErr').textContent = 'Der Klassencode hat mindestens 4 Zeichen.'; return; }
-        ME.vn = vn;
-        if (rc && rc !== ME.room) { ME.room = rc; ME.jt = Date.now(); ME.ps = ''; ME.tpk = ''; CFG = null; others = new Map(); }
-        if (!rc) { ME.room = ''; ME.jt = 0; }
-        save(); d.remove();
-        history.replaceState(null, '', APPURL + location.hash);
-        if (client) { client.close(); client = null; }
-        render(); route();
-        if (ME.room && !PREVIEW) connect();
-      };
-      d.querySelector('#wOk').onclick = go; d.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') go(); });
+
+  /* ---------- Anmeldung ---------- */
+  function loginScreen(code, note) {
+    let mode = 'in';
+    document.getElementById('app').innerHTML = '<main class="wrap"><div class="card login" style="max-width:540px;margin:5vh auto">' +
+      '<h1>Begleitheft SHK</h1><p class="muted">Fachbuch Kapitel 1–5. Melden Sie sich an: Ihr Arbeitsstand wird gespeichert und ist auf jedem Gerät für Sie da.</p>' +
+      (note ? '<div class="banner small">' + esc(note) + '</div>' : '') +
+      '<div class="seg" id="lgMode" role="group" aria-label="Anmelden oder Konto anlegen"><button data-m="in" class="on" aria-pressed="true">Anmelden</button><button data-m="new" aria-pressed="false">Neues Konto anlegen</button></div>' +
+      '<label for="lgRoom">Klassencode</label><input id="lgRoom" autocomplete="off" autocapitalize="characters" value="' + esc(code || (store.get('fbh_lastroom') || '')) + '" placeholder="von Ihrer Lehrkraft, z. B. PFHWX">' +
+      '<label for="lgUser">Benutzername</label><input id="lgUser" autocomplete="username" placeholder="Vorname und 1. Buchstabe des Nachnamens, z. B. Mia S.">' +
+      '<label for="lgPw">Passwort</label><input id="lgPw" type="password" autocomplete="current-password">' +
+      '<div id="lgNew" class="hide"><label for="lgPw2">Passwort wiederholen</label><input id="lgPw2" type="password" autocomplete="new-password"><p class="small muted">Mindestens 6 Zeichen. Merken Sie sich Benutzername und Passwort gut. Ein vergessenes Passwort kann Ihre Lehrkraft zurücksetzen.</p></div>' +
+      '<div class="err" id="lgErr" role="alert"></div><button id="lgOk" style="width:100%">Anmelden</button>' +
+      '<p class="small muted" style="margin-top:12px">Ihren Namen sieht nur Ihre Lehrkraft. In der Klasse erscheinen Sie mit einem Pseudonym.</p></div></main>';
+    const $ = id => document.getElementById(id), err = t => { $('lgErr').textContent = t; };
+    $('lgMode').onclick = e => { const b = e.target.closest('button[data-m]'); if (!b) return; mode = b.dataset.m; $('lgMode').querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); $('lgNew').classList.toggle('hide', mode !== 'new'); $('lgOk').textContent = mode === 'new' ? 'Konto anlegen' : 'Anmelden'; $('lgPw').autocomplete = mode === 'new' ? 'new-password' : 'current-password'; err(''); };
+    const go = async () => {
+      if (!hasCrypto) return err('Die Anmeldung braucht eine sichere Verbindung (https). Öffnen Sie die App über den Link im Heft.');
+      const room = norm($('lgRoom').value), user = $('lgUser').value.trim().replace(/\s+/g, ' ').slice(0, 40), pw = $('lgPw').value;
+      if (room.length < 4) return err('Bitte den Klassencode eingeben.');
+      if (normUser(user).length < 2) return err('Bitte einen Benutzernamen eingeben.');
+      if (mode === 'new' && pw.length < 6) return err('Das Passwort braucht mindestens 6 Zeichen.');
+      if (mode === 'new' && pw !== $('lgPw2').value) return err('Die beiden Passwörter sind nicht gleich.');
+      if (!pw) return err('Bitte das Passwort eingeben.');
+      $('lgOk').disabled = true; err(PREVIEW ? '' : 'Verbinde mit dem Server …');
+      try {
+        const id = await accId(room, user), known = (store.get('fbh_known') || {})[id];
+        const r = PREVIEW ? { net: false } : await fetchAccount(room, id, 7000);
+        let acc = null, remote = null;
+        if (mode === 'in') {
+          const src = r.blob && r.blob.wp ? r.blob : known;
+          if (!src) { $('lgOk').disabled = false; return err(r.net ? 'In Klasse ' + room + ' gibt es kein Konto „' + user + '“. Prüfen Sie Klassencode und Benutzernamen oder legen Sie ein neues Konto an.' : 'Keine Verbindung zum Server. Bitte prüfen Sie das WLAN und versuchen Sie es noch einmal.'); }
+          let K; try { K = await unwrapPin(src.wp, pw); } catch (e) { $('lgOk').disabled = false; return err('Benutzername oder Passwort stimmt nicht.'); }
+          acc = { room, user, id, K, wp: src.wp, pv: src.pv || 0 }; remote = r.blob;
+        } else {
+          if (r.blob) { $('lgOk').disabled = false; return err('Den Benutzernamen „' + user + '“ gibt es in dieser Klasse schon. Melden Sie sich an oder ergänzen Sie Ihren Namen.'); }
+          if (!PREVIEW && !r.net) { $('lgOk').disabled = false; return err('Keine Verbindung zum Server. Zum Anlegen eines Kontos muss das Gerät online sein.'); }
+          if (!PREVIEW && !r.cfg) { $('lgOk').disabled = false; return err('Zum Klassencode ' + room + ' wurde keine Klasse gefunden. Bitte prüfen Sie den Code oder fragen Sie Ihre Lehrkraft.'); }
+          const K = b64(crypto.getRandomValues(new Uint8Array(32)));
+          acc = { room, user, id, K, wp: await wrapPin(K, pw), pv: Date.now() };
+          const old = store.get('fbh_me'); // Arbeitsstand aus der Version ohne Anmeldung übernehmen
+          if (old && old.st && Object.keys(old.st).length && !store.get('fbh_me_moved')) { store.set('fbh_st_' + id, { st: old.st, rel: old.rel || {}, pw: old.pw || '', lastK: old.lastK || 1, open: old.open || {}, u: Date.now() }); store.set('fbh_me_moved', 1); }
+        }
+        if (r.cfg && r.cfg.pk) { const loc = store.get('fbh_st_' + id) || {}; loc.tpk = JSON.stringify(r.cfg.pk); store.set('fbh_st_' + id, loc); }
+        ACC = acc; store.set('fbh_acc', ACC); store.set('fbh_lastroom', room);
+        const kn = store.get('fbh_known') || {}; kn[id] = { room, user, wp: acc.wp, pv: acc.pv }; store.set('fbh_known', kn);
+        loadMe();
+        if (remote && remote.d) { try { mergeRemote(await openState(remote)); } catch (e) {} }
+        keepLocal(); await afterLogin(); publishSoon();
+      } catch (e) { console.warn(e); $('lgOk').disabled = false; err('Das hat nicht geklappt. Bitte versuchen Sie es noch einmal.'); }
+    };
+    $('lgOk').onclick = go; document.querySelectorAll('.login input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') go(); });
+    (code ? $('lgUser') : $('lgRoom')).focus();
+  }
+  // Kontodaten und Klasse vom Server holen (vor der Anmeldung)
+  function fetchAccount(room, id, ms) {
+    return new Promise(res => {
+      let blob = null, cfg = null, net = false, t2 = 0; const P = PREFIX + room + '/';
+      const fin = () => { clearTimeout(t1); clearTimeout(t2); c.close(); res({ blob, cfg, net }); };
+      const c = new Multi((t, p) => {
+        if (!p) return;
+        try { const d = JSON.parse(p);
+          if (t === P + 's/' + id && d && d.wp && (!blob || (d.u || 0) > (blob.u || 0) || (d.pv || 0) > (blob.pv || 0))) blob = d;
+          if (t === P + 'c' && d && d.pk) cfg = d; } catch (e) {}
+        if (blob && cfg) { clearTimeout(t2); t2 = setTimeout(fin, 700); }
+      }, st => { if (st.some(Boolean) && !net) { net = true; clearTimeout(t1); t1 = setTimeout(fin, 3500); } });
+      c.sub(P + 'c'); c.sub(P + 's/' + id);
+      let t1 = setTimeout(fin, ms);
     });
   }
-  function liveDialog() {
-    dlg('<h2>Klasse ' + esc(ME.room) + '</h2><p>Sie sind als <b>' + esc(ME.vn) + '</b> eingetragen. Die Klasse sieht Sie als <b>' + esc(ME.ps || '…') + '</b>.</p>' +
-      '<p class="small muted">Ihr Arbeitsstand wird an Ihre Lehrkraft übertragen, sobald das Gerät online ist. Er ist an dieses Gerät gebunden – arbeiten Sie möglichst immer auf demselben iPad.</p>' +
-      '<div class="top5" id="dTop"></div><div class="row" style="margin-top:12px"><button class="ghost" id="lvName">Vorname oder Klasse ändern</button><button class="ghost" id="lvOut">Klasse verlassen</button><button data-close>Schließen</button></div>', d => {
+  async function openState(blob) { const key = await rawKey(ACC.K); return JSON.parse(new TextDecoder().decode(await aesDec(key, blob.d))); }
+  // Zusammenführen: je Aufgabe gewinnt der jüngere Stand
+  function mergeRemote(R) {
+    let local = false, stale = false;
+    for (const tid in (R.st || {})) { const a = ME.st[tid], b = R.st[tid]; if (!a || (b.t || 0) > (a.t || 0)) { ME.st[tid] = b; local = true; } }
+    for (const tid in ME.st) { const a = ME.st[tid], b = (R.st || {})[tid]; if (!b || (a.t || 0) > (b.t || 0)) stale = true; }
+    for (const k in (R.rel || {})) if (!ME.rel[k]) { ME.rel[k] = R.rel[k]; local = true; }
+    if (!ME.pw && R.pw) { ME.pw = R.pw; local = true; }
+    if (!ME.ps && R.ps) { ME.ps = R.ps; local = true; }
+    if ((R.u || 0) > (ME.u || 0)) { ME.lastK = R.lastK || ME.lastK; ME.last = R.last || ME.last; ME.open = Object.assign({}, R.open || {}, ME.open); }
+    if (local) ME.u = Math.max(ME.u || 0, R.u || 0);
+    return { local, stale };
+  }
+  async function onOwnBlob(p) {
+    let b; try { b = JSON.parse(p); } catch (e) { return; } if (!b || !b.d) return;
+    if ((b.pv || 0) > (ACC.pv || 0) && b.wp) { ACC.wp = b.wp; ACC.pv = b.pv; store.set('fbh_acc', ACC); const kn = store.get('fbh_known') || {}; if (kn[ACC.id]) { kn[ACC.id].wp = b.wp; kn[ACC.id].pv = b.pv; store.set('fbh_known', kn); } }
+    let R; try { R = await openState(b); } catch (e) { return; }
+    const m = mergeRemote(R); lastSync = Date.now();
+    if (m.local) { keepLocal(); const y = window.scrollY; render(); route(); window.scrollTo(0, y); }
+    if (m.stale || (b.pv || 0) < (ACC.pv || 0)) publishSoon();
+    netDot();
+  }
+  async function makeBlob() {
+    const key = await rawKey(ACC.K);
+    const st = { st: ME.st, rel: ME.rel, pw: ME.pw, ps: ME.ps, lastK: ME.lastK, open: ME.open, last: ME.last, u: ME.u };
+    const d = await aesEnc(key, new TextEncoder().encode(JSON.stringify(st)));
+    let wt = null; const TPK = (CFG && CFG.pk) || (ME.tpk ? JSON.parse(ME.tpk) : null);
+    if (TPK) { let dev = store.get('fbh_dev'); if (!dev) { dev = await genKeys(); store.set('fbh_dev', dev); } wt = { pk: pubOnly(dev.pub), box: await seal(await deriveKey(dev.priv, TPK), { k: ACC.K }) }; }
+    return JSON.stringify({ v: 2, id: ACC.id, u: ME.u, pv: ACC.pv || 0, wp: ACC.wp, wt, d });
+  }
+  function accountDialog() {
+    dlg('<div class="row" style="justify-content:space-between;align-items:flex-start"><h2>Mein Konto</h2><button class="small ghost" data-close>✕ Schließen</button></div>' +
+      '<p>Angemeldet als <b>' + esc(ACC.user) + '</b> in Klasse <b>' + esc(ACC.room) + '</b>. In der Klasse heißen Sie <b>' + esc(ME.ps || '…') + '</b>.</p>' +
+      '<p class="small muted" id="syncInfo">' + syncText() + '</p>' +
+      '<div class="top5" id="dTop"></div><div class="row" style="margin-top:12px"><button class="ghost" id="acPw">Passwort ändern</button><button class="ghost" id="acOut">Abmelden</button></div>', d => {
       top5(d.querySelector('#dTop'));
-      d.querySelector('#lvName').onclick = () => { d.remove(); welcomeDialog(''); };
-      d.querySelector('#lvOut').onclick = () => { if (client) { client.pub(base() + 'p/' + ME.id, '', true); client.pub(base() + 'k/' + ME.id, '', true); const c = client; client = null; setTimeout(() => c.close(), 400); } ME.room = ''; ME.jt = 0; save(); d.remove(); render(); route(); };
+      d.querySelector('#acPw').onclick = () => { d.remove(); pwDialog(); };
+      d.querySelector('#acOut').onclick = () => { d.remove(); dlg('<h2>Abmelden?</h2><p>Ihr Arbeitsstand ist gespeichert. Auf diesem Gerät werden Ihre Daten gelöscht; Sie melden sich später mit Benutzername und Passwort wieder an.</p><div class="row"><button class="mag" id="yes">Abmelden</button><button class="ghost" data-close>Abbrechen</button></div>', d2 => {
+        d2.querySelector('#yes').onclick = async () => { d2.querySelector('#yes').disabled = true; if (client && client.ok) { client.pub(base() + 's/' + ACC.id, await makeBlob(), true); await new Promise(r => setTimeout(r, 600)); }
+          if (client) { client.close(); client = null; } const kn = store.get('fbh_known') || {}; delete kn[ACC.id]; store.set('fbh_known', kn);
+          try { localStorage.removeItem('fbh_st_' + ACC.id); localStorage.removeItem('fbh_acc'); } catch (e) {} ACC = null; HINTS = null; for (const k in SOLS) delete SOLS[k]; d2.remove(); loginScreen(''); }; }); };
     });
   }
+  function pwDialog() {
+    dlg('<h2>Passwort ändern</h2><label for="np1">Neues Passwort</label><input id="np1" type="password" autocomplete="new-password"><label for="np2">Neues Passwort wiederholen</label><input id="np2" type="password" autocomplete="new-password"><div class="err" id="npErr"></div><div class="row" style="margin-top:10px"><button id="npOk">Speichern</button><button class="ghost" data-close>Abbrechen</button></div>', d => {
+      d.querySelector('#npOk').onclick = async () => { const a = d.querySelector('#np1').value, b = d.querySelector('#np2').value;
+        if (a.length < 6) return d.querySelector('#npErr').textContent = 'Mindestens 6 Zeichen.'; if (a !== b) return d.querySelector('#npErr').textContent = 'Die beiden Passwörter sind nicht gleich.';
+        ACC.wp = await wrapPin(ACC.K, a); ACC.pv = Date.now(); store.set('fbh_acc', ACC); const kn = store.get('fbh_known') || {}; kn[ACC.id] = { room: ACC.room, user: ACC.user, wp: ACC.wp, pv: ACC.pv }; store.set('fbh_known', kn);
+        publish(); d.remove(); dlg('<h2>Passwort geändert</h2><p>Ab jetzt melden Sie sich mit dem neuen Passwort an.</p><button data-close>OK</button>'); };
+    });
+  }
+  function syncText() { return !client || !client.ok ? 'Offline: Ihr Stand ist auf diesem Gerät gespeichert und wird übertragen, sobald Sie online sind.' : lastSync ? 'Gespeichert und übertragen (' + new Date(lastSync).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr).' : 'Verbunden.'; }
   function top5(el) { el.innerHTML = '<h3 style="margin:8px 0 4px">Top 5 der Klasse</h3>' + (TOP.length ? TOP.map((x, i) => '<div class="prow"><div class="rk">' + (i + 1) + '</div><div>' + esc(x.dn) + (x.dn === ME.ps ? ' (Sie)' : '') + '</div><div class="muted small">' + x.n + ' erledigt</div></div>').join('') : '<p class="muted small">Noch keine Einträge.</p>'); }
-  function netDot(st) { const d = document.getElementById('sDot'); if (d && client) d.classList.toggle('on', client.ok); }
+  function netDot(st) { const d = document.getElementById('sDot'); if (d) { d.classList.toggle('on', !!(client && client.ok)); d.title = syncText(); } }
   function connect() {
     if (client) client.close();
     client = new Multi(onMsg, () => { netDot(); if (client && client.ok) publish(); });
-    client.sub(base() + 'c'); client.sub(base() + 't'); client.sub(base() + 'p/+');
+    client.sub(base() + 'c'); client.sub(base() + 't'); client.sub(base() + 'p/+'); client.sub(base() + 's/' + ACC.id);
   }
-  function publishSoon() { clearTimeout(pubT); pubT = setTimeout(publish, 500); }
+  function publishSoon() { clearTimeout(pubT); pubT = setTimeout(publish, 1200); }
   async function publish() {
-    if (!client || !live()) return;
+    if (!client || !ACC || !client.ok) return;
     if (!ME.ps) { ME.ps = pickPs(); save(); }
     const am = {}, hh = {}; let n = 0, k = 0;
     for (const tid in ME.st) { const a = ampel(tid), x = ME.st[tid]; if (a) am[tid] = a; if (x.s === 2) n++; k += Object.keys(x.ok || {}).length; if (x.h) hh[tid] = x.h; }
-    client.pub(base() + 'p/' + ME.id, JSON.stringify({ ps: ME.ps, j: ME.jt, am, hh, n, k, u: Date.now() }), true);
+    client.pub(base() + 'p/' + ACC.id, JSON.stringify({ ps: ME.ps, j: ME.jt, am, hh, n, k, last: ME.last || '', u: ME.u || Date.now() }), true);
+    try { client.pub(base() + 's/' + ACC.id, await makeBlob(), true); lastSync = Date.now(); const si = document.getElementById('syncInfo'); if (si) si.textContent = syncText(); } catch (e) { console.warn(e); }
     const TPK = (CFG && CFG.pk) || (ME.tpk ? JSON.parse(ME.tpk) : null);
     if (TPK && hasCrypto) {
       try {
         const pk = JSON.stringify(TPK);
-        if (!ME.keys) { ME.keys = await genKeys(); save(); }
-        if (AESPK !== pk) { AESK = await deriveKey(ME.keys.priv, TPK); AESPK = pk; }
-        client.pub(base() + 'k/' + ME.id, JSON.stringify({ pk: ME.keys.pub, box: await seal(AESK, { vn: ME.vn }) }), true);
+        let dev = store.get('fbh_dev'); if (!dev) { dev = await genKeys(); store.set('fbh_dev', dev); }
+        if (AESPK !== pk) { AESK = await deriveKey(dev.priv, TPK); AESPK = pk; }
+        client.pub(base() + 'k/' + ACC.id, JSON.stringify({ pk: pubOnly(dev.pub), box: await seal(AESK, { vn: ACC.user }) }), true);
       } catch (e) { console.warn(e); }
     }
   }
   async function applyCfg(c) {
     const first = !CFG; CFG = c;
-    if (c.pk) { const j = JSON.stringify(c.pk); if (j !== ME.tpk) { ME.tpk = j; save(); } }
-    if (c.ack) { let ch = false; for (const key in c.ack) { const [id, tid] = key.split('|'); if (id === ME.id && ME.st[tid] && ME.st[tid].help && ME.st[tid].help < c.ack[key]) { ME.st[tid].help = 0; ch = true; } } if (ch) save(); }
+    if (c.pk) { const j = JSON.stringify(c.pk); if (j !== ME.tpk) { ME.tpk = j; keepLocal(); } }
+    if (c.ack) { let ch = false; for (const key in c.ack) { const [id, tid] = key.split('|'); if (id === ACC.id && ME.st[tid] && ME.st[tid].help && ME.st[tid].help < c.ack[key]) { ME.st[tid].help = 0; ME.st[tid].t = Date.now(); ch = true; } } if (ch) save(); }
     if (c.rel && ME.pw && hasCrypto) {
       try { const key = await relKey(ME.pw); const p = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(c.rel.iv) }, key, unb64(c.rel.c)); const r = JSON.parse(new TextDecoder().decode(p));
         for (const k in r) if (!SOLS[k] && await tryRelease(k, r[k])) ME.rel[k] = norm(r[k]); save(); } catch (e) {}
@@ -516,7 +628,8 @@ function student() {
     publish();
   }
   function onMsg(t, p) {
-    const b = base();
+    if (!ACC) return; const b = base();
+    if (t === b + 's/' + ACC.id) { if (p) onOwnBlob(p); return; }
     if (t === b + 'c') { let c; try { c = JSON.parse(p); } catch (e) { return; } if (c && typeof c === 'object' && (!CFG || (c.v || 0) >= (CFG.v || 0))) applyCfg(c); }
     else if (t === b + 't') { try { TOP = JSON.parse(p) || []; } catch (e) { TOP = []; } const el = document.getElementById('dTop'); if (el) top5(el); }
     else if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) { others.delete(id); return; } try { const d = JSON.parse(p); if (d && d.ps) others.set(id, { ps: String(d.ps), j: d.j || 0 }); } catch (e) {} }
@@ -524,11 +637,13 @@ function student() {
   boot();
 }
 
+
+
 /* ---------------- Lehreransicht ---------------- */
 function teacher() {
   let saved = store.get('fbh_teacher') || {}, T = null, client = null, KEYS = null;
   let pub = new Map(), priv = new Map();
-  let cfg = null, detail = null, view = 'ov', sortBy = 'name', topT = 0, lastTop = '', rT = 0, sT = 0;
+  let cfg = null, detail = null, view = 'ov', sortBy = 'name', topT = 0, lastTop = '', rT = 0, sT = 0, bT = 0, TB = {}, seenB = new Set(), repT = 0;
   const app = document.getElementById('app');
   const base = () => PREFIX + saved.room + '/';
   const cls = () => (saved.rooms || []).find(r => r.code === saved.room) || { code: saved.room, name: 'Klasse' };
@@ -554,15 +669,20 @@ function teacher() {
     cfg = Object.assign({ kap: 1, msg: null, relK: [], ack: {} }, saved.cfgs[saved.room] || {});
     const d = saved.data[saved.room] || { pub: {}, priv: {} };
     pub = new Map(Object.entries(d.pub || {})); priv = new Map(Object.entries(d.priv || {}));
+    TB = store.get('fbh_tb_' + saved.room) || {}; seenB = new Set(); clearTimeout(repT);
     detail = null; persist(); layout();
     if (client) { client.close(); client = null; }
     if (!PREVIEW) {
-      client = new Multi(onMsg, st => { const n = st.filter(Boolean).length; const dd = document.getElementById('tDot'); if (dd) dd.classList.toggle('on', n > 0); const s = document.getElementById('tStat'); if (s) s.textContent = n ? 'verbunden' : 'verbinde …'; if (n) pubCfg(); });
-      client.sub(base() + 'p/+'); client.sub(base() + 'k/+');
+      client = new Multi(onMsg, st => { const n = st.filter(Boolean).length; const dd = document.getElementById('tDot'); if (dd) dd.classList.toggle('on', n > 0); const s = document.getElementById('tStat'); if (s) s.textContent = n ? 'verbunden' : 'verbinde …'; if (n) { pubCfg(); clearTimeout(repT); repT = setTimeout(republish, 8000); } });
+      client.sub(base() + 'p/+'); client.sub(base() + 'k/+'); client.sub(base() + 's/+');
     }
     pubCfg();
   }
   function persist() { saved.cfgs[saved.room] = cfg; store.set('fbh_teacher', saved); }
+  // Konten-Sicherungen der Schüler: verschlüsselt, nur zum Wiederherstellen auf dem Server
+  function persistTB() { clearTimeout(bT); bT = setTimeout(() => store.set('fbh_tb_' + saved.room, TB), 900); }
+  function republish() { if (!client) return; for (const id in TB) if (!seenB.has(id)) client.pub(base() + 's/' + id, TB[id], true); }
+  const blobNewer = (a, b) => !b || (a.u || 0) > (b.u || 0) || (a.pv || 0) > (b.pv || 0);
   function persistData() { clearTimeout(sT); sT = setTimeout(() => { saved.data[saved.room] = { pub: Object.fromEntries(pub), priv: Object.fromEntries(priv) }; store.set('fbh_teacher', saved); }, 700); }
   function login() {
     app.innerHTML = '<main class="wrap"><div class="card" style="max-width:520px;margin:8vh auto"><h1>Begleitheft · Lehrkraft</h1><p class="muted">Geben Sie das Lehrer-Passwort aus dem Lösungsheft (Teil für Lehrkräfte) ein.</p><label for="lp" style="font-weight:600">Lehrer-Passwort</label><input id="lp" style="width:100%" autocomplete="off" autocapitalize="characters"><div class="err" id="lErr"></div><button id="lOk">Anmelden</button></div></main>';
@@ -581,10 +701,12 @@ function teacher() {
   }
   function manageDialog() {
     const c = cls();
-    dlg('<h2>Klasse verwalten</h2><label for="mn">Name</label><input id="mn" value="' + esc(c.name) + '"><p class="small muted">Klassencode: <kbd>' + esc(c.code) + '</kbd></p><div class="row" style="margin-top:10px"><button id="mOk">Speichern</button><button class="ghost" id="mDel">Klasse aus dieser Ansicht löschen</button><button class="ghost" data-close>Abbrechen</button></div>', d => {
+    dlg('<h2>Klasse verwalten</h2><label for="mn">Name</label><input id="mn" value="' + esc(c.name) + '"><p class="small muted">Klassencode: <kbd>' + esc(c.code) + '</kbd></p><h3 style="margin-top:14px">Sicherung</h3><p class="small muted">Die Konten und Arbeitsstände liegen auf öffentlichen Servern, die Daten nicht dauerhaft garantieren. Ihr Browser hebt eine Kopie auf und stellt fehlende Konten automatisch wieder ein. Speichern Sie zusätzlich ab und zu eine Sicherung.</p><div class="row"><button class="small ghost" id="mBak">Sicherung speichern</button><label class="small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><span class="pill">Sicherung laden …</span><input type="file" id="mRes" accept="application/json,.json" style="min-height:auto;width:1px;opacity:0;position:absolute"></label></div><div class="row" style="margin-top:14px"><button id="mOk">Speichern</button><button class="ghost" id="mDel">Klasse aus dieser Ansicht löschen</button><button class="ghost" data-close>Abbrechen</button></div>', d => {
+      d.querySelector('#mBak').onclick = backup;
+      d.querySelector('#mRes').onchange = e => { const f = e.target.files[0]; if (f) { d.remove(); restore(f); } };
       d.querySelector('#mOk').onclick = () => { const n = d.querySelector('#mn').value.trim().slice(0, 30); if (n) { c.name = n; store.set('fbh_teacher', saved); } d.remove(); layout(); };
       d.querySelector('#mDel').onclick = () => { d.remove(); dlg('<h2>Klasse „' + esc(c.name) + '“ löschen?</h2><p>Die gespeicherte Übersicht dieser Klasse wird in diesem Browser gelöscht. Die Schüler behalten ihren Arbeitsstand auf ihren Geräten.</p><div class="row"><button class="mag" id="yes">Löschen</button><button class="ghost" data-close>Abbrechen</button></div>', d2 => {
-        d2.querySelector('#yes').onclick = () => { if (client) { client.pub(base() + 'c', '', true); client.close(); client = null; } saved.rooms = saved.rooms.filter(r => r.code !== c.code); delete saved.cfgs[c.code]; delete saved.data[c.code]; saved.room = saved.rooms.length ? saved.rooms[0].code : ''; store.set('fbh_teacher', saved); d2.remove(); if (saved.room) openRoom(); else newClassDialog(true); }; }); };
+        d2.querySelector('#yes').onclick = () => { if (client) { client.pub(base() + 'c', '', true); client.close(); client = null; } saved.rooms = saved.rooms.filter(r => r.code !== c.code); delete saved.cfgs[c.code]; delete saved.data[c.code]; try { localStorage.removeItem('fbh_tb_' + c.code); } catch (e) {} saved.room = saved.rooms.length ? saved.rooms[0].code : ''; store.set('fbh_teacher', saved); d2.remove(); if (saved.room) openRoom(); else newClassDialog(true); }; }); };
     });
   }
   const joinUrl = () => APPURL + '?raum=' + saved.room + (TESTSRV ? '&srv=' + encodeURIComponent(TESTSRV) : '') + '#k=' + cfg.kap;
@@ -637,12 +759,13 @@ function teacher() {
     const rows = pp.map(p => ({ p, s: stats(p) }));
     if (sortBy === 'prog') rows.sort((a, b) => b.s.done - a.s.done); else if (sortBy === 'last') rows.sort((a, b) => (b.p.u || 0) - (a.p.u || 0));
     let h = '<div class="card"><div class="row" style="justify-content:space-between"><h2>Klassenübersicht · ' + esc(cls().name) + '</h2><div class="row"><label class="small muted" for="ovSort">Sortieren</label><select id="ovSort"><option value="name">nach Name</option><option value="prog"' + (sortBy === 'prog' ? ' selected' : '') + '>nach Fortschritt</option><option value="last"' + (sortBy === 'last' ? ' selected' : '') + '>zuletzt aktiv</option></select><button class="small ghost" id="ovCsv">Als CSV speichern</button></div></div>';
-    h += '<p class="small muted">Erledigte Aufgaben je Kapitel. Klick auf einen Namen zeigt alle Aufgaben dieser Person. Der Stand kommt an, sobald das Gerät der Schülerin oder des Schülers online ist.</p>';
-    h += '<div class="mx ov"><table><thead><tr><th class="nm">Name</th>' + KAP.map((k, i) => '<th title="' + esc(k.title) + '">Kap. ' + k.nr + '<div class="muted small" style="font-weight:400">' + KIDS[i].length + ' Aufg.</div></th>').join('') + '<th>Gesamt</th><th>Ergebnisse ✓</th><th>Hilfen</th><th>Hilfe nötig</th><th>zuletzt aktiv</th></tr></thead><tbody>';
-    if (!rows.length) h += '<tr><td class="sum" colspan="11" style="padding:14px">Noch niemand in dieser Klasse. Die Schüler scannen den QR-Code oder geben in der App den Klassencode <b>' + esc(saved.room) + '</b> ein.</td></tr>';
+    h += '<p class="small muted">Erledigte Aufgaben je Kapitel. Klick auf einen Namen zeigt alle Aufgaben dieser Person. Die Schüler melden sich mit Klassencode, Benutzername und eigenem Passwort an; ihr Stand ist auf jedem Gerät verfügbar und kommt hier an, sobald sie online sind. Grüner Punkt = in den letzten 10 Minuten aktiv.</p>';
+    h += '<div class="mx ov"><table><thead><tr><th class="nm">Name</th>' + KAP.map((k, i) => '<th title="' + esc(k.title) + '">Kap. ' + k.nr + '<div class="muted small" style="font-weight:400">' + KIDS[i].length + ' Aufg.</div></th>').join('') + '<th>Gesamt</th><th>arbeitet an</th><th>Ergebnisse ✓</th><th>Hilfen</th><th>Hilfe nötig</th><th>zuletzt aktiv</th></tr></thead><tbody>';
+    if (!rows.length) h += '<tr><td class="sum" colspan="12" style="padding:14px">Noch niemand in dieser Klasse. Die Schüler scannen den QR-Code oder öffnen die App und legen mit dem Klassencode <b>' + esc(saved.room) + '</b> ein Konto an.</td></tr>';
     for (const { p, s } of rows) {
-      h += '<tr><th class="nm"><button class="linkbtn" data-stu="' + esc(p.id) + '">' + nameOf(p) + '</button></th>' + s.kap.map((n, i) => { const w = Math.round(100 * n / KIDS[i].length); return '<td class="kc"><span>' + n + '</span><div class="bar"><i style="width:' + w + '%"></i></div></td>'; }).join('') +
-        '<td class="kc"><b>' + s.pct + ' %</b><div class="bar"><i style="width:' + s.pct + '%"></i></div></td><td class="sum">' + s.ok + '</td><td class="sum">' + s.hints + '</td><td class="sum">' + (s.red ? '<b style="color:var(--bad)">' + s.red + '</b>' : '0') + '</td><td class="sum">' + ago(p.u) + '</td></tr>';
+      const on = p.u && Date.now() - p.u < 10 * 60000, lt = TASK[p.last];
+      h += '<tr><th class="nm"><button class="linkbtn" data-stu="' + esc(p.id) + '"><span class="dot' + (on ? ' on' : '') + '" style="display:inline-block;margin-right:6px;' + (on ? '' : 'background:var(--line)') + '" title="' + (on ? 'gerade aktiv' : 'nicht aktiv') + '"></span>' + nameOf(p) + '</button></th>' + s.kap.map((n, i) => { const w = Math.round(100 * n / KIDS[i].length); return '<td class="kc"><span>' + n + '</span><div class="bar"><i style="width:' + w + '%"></i></div></td>'; }).join('') +
+        '<td class="kc tot"><b>' + s.pct + ' %</b> <span class="muted small">' + s.done + '/' + TIDS.length + '</span><div class="bar"><i style="width:' + s.pct + '%"></i></div></td><td class="kc" title="' + (lt ? esc(SEC[lt.sec].title) : '') + '">' + (lt ? esc(lt.sec === lt.k + '.LS' ? 'LS Kap. ' + lt.k : lt.sec) + ' · A' + lt.n : '–') + '</td><td class="sum">' + s.ok + '</td><td class="sum">' + s.hints + '</td><td class="sum">' + (s.red ? '<b style="color:var(--bad)">' + s.red + '</b>' : '0') + '</td><td class="sum">' + ago(p.u) + '</td></tr>';
     }
     return h + '</tbody></table></div></div>';
   }
@@ -656,10 +779,39 @@ function teacher() {
         h += '<div class="srow"><span class="small"><b>' + (sec.ls ? 'LS' : esc(sec.id)) + '</b></span><span class="sq">' + sec.tasks.map(t => '<i class="' + (am[t.t] || '') + '" title="' + esc(t.t) + ({ g: ' erledigt', y: ' in Arbeit', r: ' braucht Hilfe' }[am[t.t]] || ' offen') + '">' + t.n + '</i>').join('') + '</span><span class="small muted">' + n + '/' + sec.tasks.length + '</span></div>'; }
       h += '</details>';
     }
-    h += '<p class="small muted" style="margin-top:10px">grün = erledigt · gelb = in Arbeit oder Hilfen genutzt · rot = braucht Hilfe · weiß = offen</p><div class="row"><button data-close>Schließen</button><button class="ghost" id="stuDel">Aus der Liste entfernen</button></div>';
+    h += '<p class="small muted" style="margin-top:10px">grün = erledigt · gelb = in Arbeit oder Hilfen genutzt · rot = braucht Hilfe · weiß = offen</p><div class="row"><button data-close>Schließen</button><button class="ghost" id="stuPw">Passwort zurücksetzen</button><button class="ghost" id="stuDel">Aus der Liste entfernen</button></div>';
     dlg(h, d => { d.querySelector('.card').style.width = 'min(820px,100%)';
+      d.querySelector('#stuPw').onclick = () => resetPw(id, p);
       d.querySelector('#stuDel').onclick = () => { pub.delete(id); priv.delete(id); if (client) { client.pub(base() + 'p/' + id, '', true); client.pub(base() + 'k/' + id, '', true); } persistData(); d.remove(); renderMain(); }; });
   }
+  async function resetPw(id, p) {
+    const raw = TB[id]; let bl = null; try { bl = raw ? JSON.parse(raw) : null; } catch (e) {}
+    if (!bl || !bl.wt) return dlg('<h2>Zurücksetzen nicht möglich</h2><p>Für dieses Konto liegt noch keine Sicherung mit Ihrem Schlüssel vor. Bitten Sie ' + esc(p.vn || p.ps) + ', die App einmal online zu öffnen, und versuchen Sie es danach noch einmal.</p><button data-close>OK</button>');
+    try {
+      const o = await open_(await deriveKey(KEYS.priv, bl.wt.pk), bl.wt.box); const pin = newPin();
+      bl.wp = await wrapPin(o.k, pin); bl.pv = Date.now(); const j = JSON.stringify(bl); TB[id] = j; seenB.add(id); store.set('fbh_tb_' + saved.room, TB);
+      client && client.pub(base() + 's/' + id, j, true);
+      dlg('<h2>Neues Passwort</h2><p>Neues Passwort für <b>' + esc(p.vn || p.ps) + '</b>:</p><p class="code" style="font-size:30px;letter-spacing:.08em">' + esc(pin) + '</p><p class="small muted">Der Arbeitsstand bleibt erhalten. Die Schülerin oder der Schüler meldet sich mit diesem Passwort an und kann es unter „Mein Konto“ ändern.</p><button data-close>OK</button>');
+    } catch (e) { dlg('<h2>Zurücksetzen nicht möglich</h2><p>Die Sicherung dieses Kontos ließ sich nicht öffnen.</p><button data-close>OK</button>'); }
+  }
+  function backup() {
+    const o = { v: 1, art: 'Begleitheft-Sicherung', klasse: cls().name, code: saved.room, stand: new Date().toISOString(), pub: Object.fromEntries(pub), priv: Object.fromEntries(priv), tb: TB };
+    const blob = new Blob([JSON.stringify(o)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Begleitheft_Sicherung_' + cls().name.replace(/[^\w\-äöüÄÖÜß]+/g, '_') + '_' + new Date().toISOString().slice(0, 10) + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function restore(file) {
+    const r = new FileReader();
+    r.onload = () => { try { const o = JSON.parse(r.result); if (!o || o.art !== 'Begleitheft-Sicherung') throw 0;
+        if (o.code !== saved.room && !confirmCode(o)) return;
+        for (const id in (o.pub || {})) { const a = o.pub[id], b = pub.get(id); if (!b || (a.u || 0) > (b.u || 0)) pub.set(id, a); }
+        for (const id in (o.priv || {})) if (!priv.has(id)) priv.set(id, o.priv[id]);
+        for (const id in (o.tb || {})) { try { if (blobNewer(JSON.parse(o.tb[id]), TB[id] ? JSON.parse(TB[id]) : null)) TB[id] = o.tb[id]; } catch (e) {} }
+        store.set('fbh_tb_' + saved.room, TB); persistData(); seenB = new Set(); republish(); renderMain();
+        dlg('<h2>Sicherung eingespielt</h2><p>' + Object.keys(o.tb || {}).length + ' Konten und ' + Object.keys(o.pub || {}).length + ' Arbeitsstände wurden übernommen.</p><button data-close>OK</button>');
+      } catch (e) { dlg('<h2>Datei nicht erkannt</h2><p>Bitte eine Sicherungsdatei des Begleithefts wählen.</p><button data-close>OK</button>'); } };
+    r.readAsText(file);
+  }
+  const confirmCode = o => { dlg('<h2>Andere Klasse</h2><p>Diese Sicherung gehört zum Klassencode ' + esc(o.code) + ' („' + esc(o.klasse || '') + '“). Wechseln Sie zuerst zu dieser Klasse.</p><button data-close>OK</button>'); return false; };
   function csv() {
     const q = v => '"' + String(v).replace(/"/g, '""') + '"';
     const lines = [['Vorname', 'Pseudonym', ...KAP.map(k => 'Kap. ' + k.nr + ' erledigt (von ' + KIDS[k.nr - 1].length + ')'), 'gesamt erledigt', 'Prozent', 'Rechenergebnisse richtig', 'Hilfen genutzt', 'braucht Hilfe', 'zuletzt aktiv'].map(q).join(';')];
@@ -677,10 +829,10 @@ function teacher() {
         '<div class="card top5" style="margin-top:14px"><h2>Top 5</h2>' + topHtml(true) + '</div></div></div>';
       QR(joinUrl(), document.getElementById('qr')); el.onclick = null; return;
     }
-    let h = '<div class="tgrid"><div>';
+    let h = '<div class="tgrid' + (view === 'ov' ? ' wide' : '') + '"><div>';
     if (view === 'ov') h += overview(pp);
     else h += '<div class="card"><div class="row" style="justify-content:space-between"><h2>Kapitel ' + K.nr + ' · ' + esc(K.title) + '</h2><span class="small muted">Klick auf ein Feld zeigt Aufgabe, Hilfen und Lösung</span></div><div class="mx" style="margin-top:8px">' + matrix(K, pp) + '</div></div><div class="card" id="det" style="margin-top:14px">' + detailHtml(pp) + '</div>';
-    h += '</div><div>' + rightCol(pp) + '</div></div>';
+    h += '</div><div class="side">' + rightCol(pp) + '</div></div>';
     el.innerHTML = h; QR(joinUrl(), document.getElementById('qr'));
     el.onclick = e => {
       const st = e.target.closest('[data-stu]'); if (st) return studentDialog(st.dataset.stu);
@@ -730,7 +882,8 @@ function teacher() {
   function pubTop() { clearTimeout(topT); topT = setTimeout(() => { const t = computeTop().map(p => ({ dn: p.ps, n: p.n || 0, k: p.k || 0 })); const j = JSON.stringify(t); if (j !== lastTop) { lastTop = j; client && client.pub(base() + 't', j, true); } }, 600); }
   async function onMsg(t, p) {
     const b = base(); if (!t.startsWith(b)) return;
-    if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) pub.delete(id); else { try { const d = JSON.parse(p); const old = pub.get(id); if (d && typeof d === 'object' && d.ps && (!old || (+d.u || 0) >= (old.u || 0))) pub.set(id, { ps: String(d.ps).slice(0, 20), j: +d.j || 0, am: d.am || {}, hh: d.hh || {}, n: +d.n || 0, k: +d.k || 0, u: +d.u || 0 }); } catch (e) {} } persistData(); scheduleRender(); pubTop(); }
+    if (t.startsWith(b + 's/')) { const id = t.slice(b.length + 2); if (!p) return; try { const d = JSON.parse(p); const old = TB[id] ? JSON.parse(TB[id]) : null; if (d && d.wp && d.d) { if (blobNewer(d, old)) { TB[id] = p; persistTB(); } if (!old || !blobNewer(old, d)) seenB.add(id); } } catch (e) {} return; }
+    if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) pub.delete(id); else { try { const d = JSON.parse(p); const old = pub.get(id); if (d && typeof d === 'object' && d.ps && (!old || (+d.u || 0) >= (old.u || 0))) pub.set(id, { ps: String(d.ps).slice(0, 20), j: +d.j || 0, am: d.am || {}, hh: d.hh || {}, n: +d.n || 0, k: +d.k || 0, u: +d.u || 0, last: String(d.last || '').slice(0, 16) }); } catch (e) {} } persistData(); scheduleRender(); pubTop(); }
     else if (t.startsWith(b + 'k/')) { const id = t.slice(b.length + 2); if (!p) { priv.delete(id); persistData(); return; } try { const d = JSON.parse(p); const key = await deriveKey(KEYS.priv, d.pk); const o = await open_(key, d.box); priv.set(id, { vn: String(o.vn || '').slice(0, 40) }); persistData(); scheduleRender(); } catch (e) {} }
   }
   start();

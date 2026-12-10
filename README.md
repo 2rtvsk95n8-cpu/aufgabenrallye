@@ -86,24 +86,29 @@ Die Seite lädt keine externen Schriften und keine Tracker.
 Die App gehört zum Arbeitsheft „Begleitheft zum Fachbuch, Kapitel 1 bis 5“ (Anlagenmechaniker SHK, BBS Ammerland).
 Das Heft wird als PDF auf dem iPad mit Stift oder Finger bearbeitet; QR-Codes und „▶ App“-Links im Heft öffnen die passende Stelle der App (`#k=2` für ein Kapitel, `#a=2.4.1` für einen Abschnitt).
 
-## Für Schüler (ohne Anmeldung)
-- Aufgaben abhaken: offen – in Arbeit – erledigt. Der Stand bleibt nur auf dem eigenen Gerät gespeichert.
+## Für Schüler: eigenes Konto
+- Beim ersten Öffnen legen die Schüler ein Konto an: **Klassencode** (von der Lehrkraft), **Benutzername** (Vorname und 1. Buchstabe des Nachnamens) und ein **eigenes Passwort** (mindestens 6 Zeichen).
+- Danach melden sie sich auf jedem Gerät mit diesen Daten an; der Arbeitsstand wird gespeichert und zwischen den Geräten abgeglichen (je Aufgabe gilt der jüngere Stand). Auf dem eigenen iPad bleibt man angemeldet, auch offline.
+- Aufgaben abhaken: offen – in Arbeit – erledigt.
 - Drei Hilfe-Stufen je Aufgabe: **Fundstelle** (Abschnitt im Fachbuch, Tabellenbuch), **Suchbegriffe** aus dem Fachbuch-Abschnitt, **Denkanstoß**.
   Stufe 1 ist immer frei, Stufe 2 und 3 sowie die Ergebnisprüfung nach einmaliger Eingabe des Klassen-Passworts.
 - Rechenergebnisse prüfen (Komma oder Punkt, Einheit darf mit eingegeben werden).
 - Lösungen erscheinen erst, wenn die Lehrkraft ein Kapitel freigibt oder einen Lösungscode nennt.
+- „Mein Konto“: Passwort ändern, Abmelden (löscht die Daten auf dem Gerät, der Stand bleibt gespeichert).
 
 ## Klasse und Arbeitsstand (Lehreransicht)
 - Lehrkraft öffnet `arbeitsheft.html?lehrer`, meldet sich mit dem Lehrer-Passwort aus dem Lösungsheft an und legt eine Klasse an (z. B. „AMS 1a“). Jede Klasse bekommt einen Klassencode mit QR-Code; mehrere Klassen sind möglich.
-- Schüler geben beim ersten Start der App ihren Vornamen und den Klassencode ein (oder scannen den QR-Code).
-- **Klassenübersicht:** erledigte Aufgaben je Kapitel und gesamt, richtige Rechenergebnisse, genutzte Hilfen, „braucht Hilfe“, zuletzt aktiv. Klick auf einen Namen zeigt alle Aufgaben einzeln. Export als CSV (Excel).
+- Schüler legen beim ersten Start mit dem Klassencode ein Konto an (oder scannen den QR-Code, dann ist der Code schon eingetragen).
+- **Klassenübersicht:** erledigte Aufgaben je Kapitel und gesamt, aktuelle Aufgabe, richtige Rechenergebnisse, genutzte Hilfen, „braucht Hilfe“, zuletzt aktiv (grüner Punkt = in den letzten 10 Minuten). Klick auf einen Namen zeigt alle Aufgaben einzeln und erlaubt **Passwort zurücksetzen**. Export als CSV (Excel).
 - **Kapitel im Detail:** Matrix Schüler × Aufgaben mit Hilfeampel; Klick zeigt Aufgabe, Hilfen und Lösung.
 - Lösungen je Kapitel freigeben, „Hinweis an alle“, Beamer-Ansicht mit QR-Code, Fortschritt je Abschnitt und Top 5 (Pseudonyme).
-- Der Stand wird übertragen, sobald das Schülergerät online ist, und bleibt im Browser der Lehrkraft gespeichert. Er ist an das Gerät des Schülers gebunden.
+- Der Stand wird übertragen, sobald das Schülergerät online ist, und bleibt im Browser der Lehrkraft gespeichert.
+- **Sicherung:** Die Konten liegen verschlüsselt als „retained“ Nachrichten auf den öffentlichen MQTT-Servern. Diese garantieren keine dauerhafte Speicherung; deshalb hebt der Lehrer-Browser eine verschlüsselte Kopie jedes Kontos auf und stellt fehlende Konten beim Öffnen der Lehreransicht automatisch wieder ein. Unter „Verwalten“ lässt sich zusätzlich eine Sicherungsdatei speichern und wieder einspielen.
 
 ## Datenschutz und Daten
 - Der Vorname wird mit dem Schlüssel des Lehrer-Browsers verschlüsselt, die Klasse sieht nur Pseudonyme.
 - Hilfen, Ergebnisse und Lösungen liegen AES-verschlüsselt in der Seite (Klassen-Passwort bzw. Lösungscode je Kapitel).
+- Der Arbeitsstand eines Kontos ist mit einem zufälligen Schlüssel verschlüsselt; dieser ist mit dem Schülerpasswort (PBKDF2) und zusätzlich für die Lehrkraft (ECDH) verschlüsselt – so kann die Lehrkraft ein vergessenes Passwort zurücksetzen. Das Passwort selbst wird nirgends gespeichert.
   Freigaben im Live-Raum werden mit dem Klassen-Passwort verschlüsselt verschickt.
 - Zugangsdaten stehen im Lösungsheft (Teil für Lehrkräfte), nicht in diesem Repository.
 - Server und Firewall-Hinweise wie bei der Aufgabenrallye (oben).
