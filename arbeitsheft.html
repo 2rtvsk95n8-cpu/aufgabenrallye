@@ -130,10 +130,12 @@ button.linkbtn:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
 .sq{display:flex;flex-wrap:wrap;gap:3px}.sq i{font-style:normal;font-size:11px;width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;color:var(--soft)}
 .sq i.g{background:var(--ok);color:#fff;border-color:var(--ok)}.sq i.y{background:var(--amb);color:#fff;border-color:var(--amb)}.sq i.r{background:var(--bad);color:#fff;border-color:var(--bad)}
 #tView button{min-height:38px}
+.rc{display:inline-flex;gap:3px;flex-wrap:nowrap}.rc button{min-height:30px;min-width:30px;padding:0 6px;font-size:13px;border-radius:6px;border:1.5px solid var(--line);background:transparent;color:var(--soft);font-weight:700}.rc button.on{background:var(--ok);border-color:var(--ok);color:#fff}.rc button.ov{box-shadow:inset 0 -4px 0 var(--mag)}
+.ov tr.allrow th,.ov tr.allrow td{background:var(--tint)}
 .netl{list-style:none;padding:0;margin:6px 0}.netl li{padding:3px 0}details.netd{margin:6px 0}details.netd summary{cursor:pointer;color:var(--blue)}
 .login label{display:block;margin:12px 0 4px;font-weight:600}.login input{width:100%}.login .seg{margin:6px 0 2px;display:flex}.login .seg button{flex:1}.login .seg button.on{background:var(--blue);color:#fff}.login h1{margin-bottom:6px}
 .tgrid.wide{grid-template-columns:1fr}.tgrid.wide .side{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start}.tgrid.wide .side>.card{margin-top:0!important}
-.ov td.kc.tot{min-width:120px}.ov td.kc.tot .bar{height:9px}.ov td.kc{white-space:nowrap}.ov table{width:100%}
+.ov td.kc.tot{min-width:120px}.ov td.kc.tot .bar{height:9px}.ov td.kc{white-space:nowrap}.ov td.kc:not(.tot){min-width:58px}.ov .rc button{min-width:26px;min-height:28px;padding:0 4px}.ov table{width:100%}
 details.kapd{border-top:1px solid var(--line);padding:6px 0}details.kapd>summary{cursor:pointer;padding:4px 0}
 </style>
 </head>
@@ -571,9 +573,22 @@ function student() {
     if (m.stale || (b.pv || 0) < (ACC.pv || 0)) publishSoon();
     netDot();
   }
+  // Freigaben der Lehrkraft (Hilfen, Lösungen je Kapitel), verschlüsselt mit dem Kontoschlüssel
+  let grantV = 0;
+  async function onGrant(p) {
+    let g; try { const o = JSON.parse(p); if (!o || (o.v || 0) < grantV) return; g = JSON.parse(new TextDecoder().decode(await aesDec(await rawKey(ACC.K), o))); grantV = o.v || 0; } catch (e) { return; }
+    let ch = false; ME.relG = ME.relG || {};
+    if (g.h && g.pw) { if (!HINTS || !ME.pw) { try { HINTS = await dec(g.pw, DATA.A); ME.pw = norm(g.pw); ME.pwG = true; ch = true; } catch (e) {} } }
+    else if (ME.pwG) { HINTS = null; ME.pw = ''; ME.pwG = false; ch = true; }
+    for (const K of KAP) { const k = String(K.nr), code = (g.kap || {})[k];
+      if (code) { if (!SOLS[k] && await tryRelease(k, code)) { ME.rel[k] = norm(code); ME.relG[k] = 1; ch = true; } }
+      else if (ME.relG[k]) { delete ME.rel[k]; delete ME.relG[k]; delete SOLS[k]; ch = true; } }
+    if (ch) { keepLocal(); const y = window.scrollY; render(); route(); window.scrollTo(0, y); }
+  }
   async function makeBlob() {
     const key = await rawKey(ACC.K);
-    const st = { vn: ACC.user, st: ME.st, rel: ME.rel, pw: ME.pw, ps: ME.ps, lastK: ME.lastK, open: ME.open, last: ME.last, u: ME.u };
+    const rel = {}; for (const k in ME.rel) if (!(ME.relG || {})[k]) rel[k] = ME.rel[k];
+    const st = { vn: ACC.user, st: ME.st, rel, pw: ME.pwG ? '' : ME.pw, ps: ME.ps, lastK: ME.lastK, open: ME.open, last: ME.last, u: ME.u };
     const d = await aesEnc(key, new TextEncoder().encode(JSON.stringify(st)));
     let wt = null; const TPK = DATA.tpk;
     if (TPK) { let dev = store.get('fbh_dev'); if (!dev) { dev = await genKeys(); store.set('fbh_dev', dev); } wt = { pk: pubOnly(dev.pub), box: await seal(await deriveKey(dev.priv, TPK), { k: ACC.K }) }; }
@@ -606,7 +621,7 @@ function student() {
   function connect() {
     if (client) client.close();
     client = new Multi(onMsg, () => { netDot(); const nd = document.getElementById('netList'); if (nd) nd.innerHTML = netList(client); if (client && client.ok) publish(); });
-    client.sub(base() + 'c'); client.sub(base() + 't'); client.sub(base() + 'p/+'); client.sub(base() + 's/' + ACC.id);
+    client.sub(base() + 'c'); client.sub(base() + 't'); client.sub(base() + 'p/+'); client.sub(base() + 's/' + ACC.id); client.sub(base() + 'g/' + ACC.id);
   }
   function publishSoon() { clearTimeout(pubT); pubT = setTimeout(publish, 1200); }
   async function publish() {
@@ -639,9 +654,10 @@ function student() {
   function onMsg(t, p) {
     if (!ACC) return; const b = base();
     if (t === b + 's/' + ACC.id) { if (p) onOwnBlob(p); return; }
+    if (t === b + 'g/' + ACC.id) { if (p) onGrant(p); return; }
     if (t === b + 'c') { let c; try { c = JSON.parse(p); } catch (e) { return; } if (c && typeof c === 'object' && (!CFG || (c.v || 0) >= (CFG.v || 0))) applyCfg(c); }
     else if (t === b + 't') { try { TOP = JSON.parse(p) || []; } catch (e) { TOP = []; } const el = document.getElementById('dTop'); if (el) top5(el); }
-    else if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) { others.delete(id); return; } try { const d = JSON.parse(p); if (d && d.ps) others.set(id, { ps: String(d.ps), j: d.j || 0 }); } catch (e) {} }
+    else if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) { others.delete(id); return; } try { const d = JSON.parse(p); if (d && d.ps) { others.set(id, { ps: String(d.ps), j: d.j || 0 }); if (ME.ps && d.ps === ME.ps && id !== ACC.id && id < ACC.id) { ME.ps = pickPs(); save(); publishSoon(); } } } catch (e) {} }
   }
   boot();
 }
@@ -666,13 +682,14 @@ function teacher() {
     for (const k in T.kap) SOLS[k] = await dec(T.kap[k], DATA.S[k]);
     KEYS = { priv: T.tpriv, pub: DATA.tpk };
     saved.groups = saved.groups || []; saved.member = saved.member || {}; if (saved.grp == null) saved.grp = '';
-    cfg = Object.assign({ kap: 1, msg: null, relK: [], ack: {} }, saved.cfg || {});
+    cfg = Object.assign({ kap: 1, msg: null, ack: {} }, saved.cfg || {});
+    saved.rel = saved.rel || { all: { h: false, k: (cfg.relK || []).map(Number) }, per: {} }; delete cfg.relK;
     const d = saved.data || { pub: {}, priv: {} };
     pub = new Map(Object.entries(d.pub || {})); priv = new Map(Object.entries(d.priv || {}));
     TB = store.get('fbh_tb2') || {};
     save2(); layout();
     if (!PREVIEW) {
-      client = new Multi(onMsg, st => { const n = st.filter(Boolean).length; const dd = document.getElementById('tDot'); if (dd) dd.classList.toggle('on', n > 0); const s = document.getElementById('tStat'); if (s) s.textContent = n ? 'verbunden (' + n + ' von ' + SERVERS.length + ' Servern)' : 'verbinde …'; const nd = document.getElementById('netList'); if (nd) nd.innerHTML = netList(client); if (n) { pubCfg(); clearTimeout(repT); repT = setTimeout(republish, 8000); } });
+      client = new Multi(onMsg, st => { const n = st.filter(Boolean).length; const dd = document.getElementById('tDot'); if (dd) dd.classList.toggle('on', n > 0); const s = document.getElementById('tStat'); if (s) s.textContent = n ? 'verbunden (' + n + ' von ' + SERVERS.length + ' Servern)' : 'verbinde …'; const nd = document.getElementById('netList'); if (nd) nd.innerHTML = netList(client); if (n) { pubCfg(); clearTimeout(repT); repT = setTimeout(() => { republish(); issueGrants(null, true); }, 8000); } });
       client.sub(base() + 'p/+'); client.sub(base() + 'k/+'); client.sub(base() + 's/+');
     }
     pubCfg();
@@ -711,11 +728,42 @@ function teacher() {
   }
   const joinUrl = () => APPURL + (TESTSRV ? '?srv=' + encodeURIComponent(TESTSRV) : '') + '#k=' + cfg.kap;
   async function pubCfg() {
-    let rel = null;
-    if (cfg.relK.length) { const key = await relKey(T.klasse); const iv = crypto.getRandomValues(new Uint8Array(12)); const obj = {}; cfg.relK.forEach(k => obj[k] = T.kap[k]);
-      const c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj))); rel = { iv: b64(iv), c: b64(c) }; }
     cfg.v = Date.now(); persist();
-    client && client.pub(base() + 'c', JSON.stringify({ v: cfg.v, kap: cfg.kap, msg: cfg.msg, rel, ack: cfg.ack }), true);
+    client && client.pub(base() + 'c', JSON.stringify({ v: cfg.v, kap: cfg.kap, msg: cfg.msg, ack: cfg.ack }), true);
+  }
+  // ---- Freigaben: für alle und je Schüler (Abweichungen) ----
+  const RIT = ['h', 1, 2, 3, 4, 5];
+  const allOn = it => it === 'h' ? !!saved.rel.all.h : saved.rel.all.k.includes(it);
+  function relOn(id, it) { const p = saved.rel.per[id]; if (p && it in p) return !!p[it]; return allOn(it); }
+  const relOv = (id, it) => !!(saved.rel.per[id] && it in saved.rel.per[id]);
+  function relChips(id) {
+    return '<span class="rc">' + RIT.map(it => { const on = id === '*' ? allOn(it) : relOn(id, it), ov = id !== '*' && relOv(id, it);
+      const what = it === 'h' ? 'Hilfen 2 und 3 und Ergebnisprüfung' : 'Lösungen Kapitel ' + it;
+      return '<button type="button" class="' + (on ? 'on' : '') + (ov ? ' ov' : '') + '" data-rid="' + esc(id) + '" data-rit="' + it + '" aria-pressed="' + on + '" title="' + what + ': ' + (on ? 'frei' : 'gesperrt') + (id === '*' ? ' für alle' : ov ? ' (abweichend von „alle“)' : ' (wie für alle)') + ' – klicken zum Ändern">' + (it === 'h' ? 'H' : it) + '</button>'; }).join('') + '</span>';
+  }
+  function toggleRel(id, it) {
+    it = it === 'h' ? 'h' : +it;
+    if (id === '*') { if (it === 'h') saved.rel.all.h = !saved.rel.all.h; else { const k = saved.rel.all.k; saved.rel.all.k = k.includes(it) ? k.filter(x => x !== it) : k.concat(it).sort(); }
+      for (const sid in saved.rel.per) { if (it in saved.rel.per[sid] && saved.rel.per[sid][it] === allOn(it)) delete saved.rel.per[sid][it]; if (!Object.keys(saved.rel.per[sid]).length) delete saved.rel.per[sid]; } }
+    else { const nv = !relOn(id, it); const p = saved.rel.per[id] = saved.rel.per[id] || {}; if (nv === allOn(it)) delete p[it]; else p[it] = nv; if (!Object.keys(p).length) delete saved.rel.per[id]; }
+    save2(); issueGrants(id === '*' ? null : [id]); renderMain();
+  }
+  function setRelAll(on) { saved.rel.all = { h: on, k: on ? [1, 2, 3, 4, 5] : [] }; saved.rel.per = {}; save2(); issueGrants(null); renderMain(); }
+  const KC = new Map(), GS = {};
+  async function kOf(id) {
+    if (KC.has(id)) return KC.get(id);
+    let bl = null; try { bl = TB[id] ? JSON.parse(TB[id]) : null; } catch (e) {} if (!bl || !bl.wt) return null;
+    try { const o = await open_(await deriveKey(KEYS.priv, bl.wt.pk), bl.wt.box); KC.set(id, o.k); return o.k; } catch (e) { return null; }
+  }
+  async function issueGrants(ids, force) {
+    if (!client) return;
+    for (const id of (ids || Object.keys(TB))) {
+      const h = relOn(id, 'h'), kap = {}; for (const k of [1, 2, 3, 4, 5]) if (relOn(id, k)) kap[k] = T.kap[k];
+      const sig = JSON.stringify([h, Object.keys(kap)]); if (!force && GS[id] === sig) continue;
+      const K = await kOf(id); if (!K) continue;
+      const v = Date.now(), box = await aesEnc(await rawKey(K), new TextEncoder().encode(JSON.stringify({ h, pw: h ? T.klasse : '', kap })));
+      client.pub(base() + 'g/' + id, JSON.stringify({ v, i: box.i, c: box.c }), true); GS[id] = sig;
+    }
   }
   function inGrp(id) { const g = saved.grp; if (!g) return true; const m = saved.member[id] || ''; return g === '-' ? !m : m === g; }
   function people(all) { const out = []; for (const [id, p] of pub) { if (!all && !inGrp(id)) continue; const d = priv.get(id); out.push(Object.assign({ id, vn: d ? d.vn : '', grp: saved.member[id] || '' }, p)); } return out.sort((a, b) => (a.vn || a.ps).localeCompare(b.vn || b.ps, 'de')); }
@@ -752,7 +800,7 @@ function teacher() {
     help.sort((a, b) => a.tid.localeCompare(b.tid, 'de', { numeric: true }));
     let h = '<div class="card" style="text-align:center"><h3>Begleit-App öffnen</h3><div class="qr" id="qr"></div><p class="small muted" style="word-break:break-all;margin:4px 0 0">' + esc(APPURL) + '</p></div>';
     h += '<div class="card helpl" style="margin-top:14px"><h2>Hilfeampel <span class="pill">' + help.length + '</span></h2>' + (help.length ? help.map(x => '<div class="it"><div><b>' + nameOf(x.p) + '</b><div class="small">Aufgabe ' + esc(x.tid) + ' · Hilfen genutzt: ' + ((x.p.hh || {})[x.tid] || 0) + '/3</div></div><div class="row"><button class="small ghost" data-show="' + esc(x.tid) + '">ansehen</button><button class="small" data-ack="' + esc(x.p.id + '|' + x.tid) + '">erledigt</button></div></div>').join('') : '<p class="muted small">Niemand braucht gerade Hilfe.</p>') + '</div>';
-    h += '<div class="card" style="margin-top:14px"><h2>Lösungen freigeben</h2><p class="small muted">Freigegebene Lösungen erscheinen bei allen Schülern, die das Klassen-Passwort eingegeben haben.</p>' + KAP.map(k => '<label class="row" style="margin:4px 0"><input type="checkbox" data-rel="' + k.nr + '"' + (cfg.relK.includes(k.nr) ? ' checked' : '') + ' style="min-height:auto;width:22px;height:22px"> Kapitel ' + k.nr + '</label>').join('') + '</div>';
+    h += '<div class="card" style="margin-top:14px"><h2>Freigaben für alle</h2><p class="small muted">H = Hilfen 2 und 3 mit Ergebnisprüfung, 1–5 = Lösungen der Kapitel. Grün = frei. Einzelne Schüler stellen Sie in der Übersicht oder über ihren Namen um.</p><div class="relrow">' + relChips('*') + '</div><div class="row" style="margin-top:8px"><button class="small ghost" data-relall="1">alles freigeben</button><button class="small ghost" data-relall="0">alles sperren</button></div></div>';
     h += '<div class="card" style="margin-top:14px"><h2>Hinweis an alle</h2><textarea id="msgT" placeholder="z. B. Bitte bis 10:30 Abschnitt 2.4.1 bearbeiten.">' + esc((cfg.msg && cfg.msg.t) || '') + '</textarea><div class="row" style="margin-top:6px"><button class="small" id="msgS">Senden</button><button class="small ghost" id="msgD">Entfernen</button></div></div>';
     h += '<div class="card top5" style="margin-top:14px"><h2>Top 5</h2>' + topHtml(false) + '<p class="small muted">Die Klasse sieht nur Pseudonyme.</p></div>';
     return h;
@@ -762,18 +810,19 @@ function teacher() {
     if (sortBy === 'prog') rows.sort((a, b) => b.s.done - a.s.done); else if (sortBy === 'last') rows.sort((a, b) => (b.p.u || 0) - (a.p.u || 0));
     let h = '<div class="card"><div class="row" style="justify-content:space-between"><h2>Übersicht · ' + esc(grpName()) + '</h2><div class="row"><label class="small muted" for="ovSort">Sortieren</label><select id="ovSort"><option value="name">nach Name</option><option value="prog"' + (sortBy === 'prog' ? ' selected' : '') + '>nach Fortschritt</option><option value="last"' + (sortBy === 'last' ? ' selected' : '') + '>zuletzt aktiv</option></select><button class="small ghost" id="ovCsv">Als CSV speichern</button></div></div>';
     h += '<p class="small muted">Erledigte Aufgaben je Kapitel. Klick auf einen Namen zeigt alle Aufgaben dieser Person. Die Schüler melden sich mit Benutzername und eigenem Passwort an; ihr Stand ist auf jedem Gerät verfügbar und kommt hier an, sobald sie online sind. Grüner Punkt = in den letzten 10 Minuten aktiv.</p>';
-    h += '<div class="mx ov"><table><thead><tr><th class="nm">Name</th>' + KAP.map((k, i) => '<th title="' + esc(k.title) + '">Kap. ' + k.nr + '<div class="muted small" style="font-weight:400">' + KIDS[i].length + ' Aufg.</div></th>').join('') + '<th>Klasse</th><th>Gesamt</th><th>arbeitet an</th><th>Ergebnisse ✓</th><th>Hilfen</th><th>Hilfe nötig</th><th>zuletzt aktiv</th></tr></thead><tbody>';
-    if (!rows.length) h += '<tr><td class="sum" colspan="13" style="padding:14px">' + (saved.grp ? 'In dieser Auswahl ist noch niemand. Ordnen Sie Schüler über einen Klick auf ihren Namen (unter „Alle Schüler“) einer Klasse zu.' : 'Noch niemand angemeldet. Die Schüler scannen den QR-Code oder öffnen die App und legen ein Konto an.') + '</td></tr>';
+    h += '<div class="mx ov"><table><thead><tr><th class="nm">Name</th>' + KAP.map((k, i) => '<th title="' + esc(k.title) + '">Kap. ' + k.nr + '<div class="muted small" style="font-weight:400">' + KIDS[i].length + ' Aufg.</div></th>').join('') + '<th>Klasse</th><th>Gesamt</th><th title="H = Hilfen 2 und 3 mit Ergebnisprüfung, 1–5 = Lösungen der Kapitel">Freigaben<div class="muted small" style="font-weight:400">H · Lösungen 1–5</div></th><th>arbeitet an</th><th>Ergebnisse ✓</th><th>Hilfen</th><th>Hilfe nötig</th><th>zuletzt aktiv</th></tr></thead><tbody>';
+    h += '<tr class="allrow"><th class="nm">Für alle Schüler</th><td colspan="7" class="kc muted small" style="white-space:normal">Grün = frei. Klick auf H oder eine Kapitelzahl gibt frei oder sperrt – hier für alle, in den Zeilen darunter nur für die eine Person (lila Strich = abweichend).</td><td class="kc">' + relChips('*') + '</td><td colspan="5" class="kc"><button class="small ghost" data-relall="1">alles frei</button> <button class="small ghost" data-relall="0">alles sperren</button></td></tr>';
+    if (!rows.length) h += '<tr><td class="sum" colspan="14" style="padding:14px">' + (saved.grp ? 'In dieser Auswahl ist noch niemand. Ordnen Sie Schüler über einen Klick auf ihren Namen (unter „Alle Schüler“) einer Klasse zu.' : 'Noch niemand angemeldet. Die Schüler scannen den QR-Code oder öffnen die App und legen ein Konto an.') + '</td></tr>';
     for (const { p, s } of rows) {
       const on = p.u && Date.now() - p.u < 10 * 60000, lt = TASK[p.last];
       h += '<tr><th class="nm"><button class="linkbtn" data-stu="' + esc(p.id) + '"><span class="dot' + (on ? ' on' : '') + '" style="display:inline-block;margin-right:6px;' + (on ? '' : 'background:var(--line)') + '" title="' + (on ? 'gerade aktiv' : 'nicht aktiv') + '"></span>' + nameOf(p) + '</button></th>' + s.kap.map((n, i) => { const w = Math.round(100 * n / KIDS[i].length); return '<td class="kc"><span>' + n + '</span><div class="bar"><i style="width:' + w + '%"></i></div></td>'; }).join('') +
-        '<td class="kc">' + (p.grp ? esc(p.grp) : '<span class="muted">–</span>') + '</td><td class="kc tot"><b>' + s.pct + ' %</b> <span class="muted small">' + s.done + '/' + TIDS.length + '</span><div class="bar"><i style="width:' + s.pct + '%"></i></div></td><td class="kc" title="' + (lt ? esc(SEC[lt.sec].title) : '') + '">' + (lt ? esc(lt.sec === lt.k + '.LS' ? 'LS Kap. ' + lt.k : lt.sec) + ' · A' + lt.n : '–') + '</td><td class="sum">' + s.ok + '</td><td class="sum">' + s.hints + '</td><td class="sum">' + (s.red ? '<b style="color:var(--bad)">' + s.red + '</b>' : '0') + '</td><td class="sum">' + ago(p.u) + '</td></tr>';
+        '<td class="kc">' + (p.grp ? esc(p.grp) : '<span class="muted">–</span>') + '</td><td class="kc tot"><b>' + s.pct + ' %</b> <span class="muted small">' + s.done + '/' + TIDS.length + '</span><div class="bar"><i style="width:' + s.pct + '%"></i></div></td><td class="kc">' + (TB[p.id] ? relChips(p.id) : '<span class="muted small" title="Konto noch nicht übertragen">–</span>') + '</td><td class="kc" title="' + (lt ? esc(SEC[lt.sec].title) : '') + '">' + (lt ? esc(lt.sec === lt.k + '.LS' ? 'LS Kap. ' + lt.k : lt.sec) + ' · A' + lt.n : '–') + '</td><td class="sum">' + s.ok + '</td><td class="sum">' + s.hints + '</td><td class="sum">' + (s.red ? '<b style="color:var(--bad)">' + s.red + '</b>' : '0') + '</td><td class="sum">' + ago(p.u) + '</td></tr>';
     }
     return h + '</tbody></table></div></div>';
   }
   function studentDialog(id) {
     const p0 = pub.get(id); if (!p0) return; const p = Object.assign({ id, vn: (priv.get(id) || {}).vn }, p0), s = stats(p), am = p.am || {};
-    let h = '<div class="row" style="justify-content:space-between;align-items:flex-start"><h2>' + nameOf(p) + '</h2><button class="small ghost" data-close aria-label="Schließen">✕ Schließen</button></div><div class="row" style="margin:4px 0 8px"><label class="small" for="stuG"><b>Klasse</b></label><select id="stuG"><option value="">– keine –</option>' + saved.groups.map(g => '<option' + (saved.member[id] === g ? ' selected' : '') + '>' + esc(g) + '</option>').join('') + '</select>' + (saved.groups.length ? '' : '<span class="small muted">Klassen legen Sie unter „Verwalten“ an.</span>') + '</div><p class="small muted">' + s.done + ' von ' + TIDS.length + ' Aufgaben erledigt (' + s.pct + ' %) · ' + s.ok + ' Rechenergebnisse richtig · ' + s.hints + ' Hilfen genutzt · zuletzt aktiv ' + ago(p.u) + '</p>';
+    let h = '<div class="row" style="justify-content:space-between;align-items:flex-start"><h2>' + nameOf(p) + '</h2><button class="small ghost" data-close aria-label="Schließen">✕ Schließen</button></div><div class="row" style="margin:4px 0 8px"><label class="small" for="stuG"><b>Klasse</b></label><select id="stuG"><option value="">– keine –</option>' + saved.groups.map(g => '<option' + (saved.member[id] === g ? ' selected' : '') + '>' + esc(g) + '</option>').join('') + '</select>' + (saved.groups.length ? '' : '<span class="small muted">Klassen legen Sie unter „Verwalten“ an.</span>') + '</div><div class="row" style="margin:4px 0 8px"><b class="small">Freigaben</b><span id="stuRel">' + relChips(id) + '</span><button class="small ghost" id="stuRelReset">wie für alle</button></div><p class="small muted">' + s.done + ' von ' + TIDS.length + ' Aufgaben erledigt (' + s.pct + ' %) · ' + s.ok + ' Rechenergebnisse richtig · ' + s.hints + ' Hilfen genutzt · zuletzt aktiv ' + ago(p.u) + '</p>';
     for (const K of KAP) {
       const kd = s.kap[K.nr - 1], act = K.secs.some(sec => sec.tasks.some(t => am[t.t]));
       h += '<details class="kapd"' + (act ? ' open' : '') + '><summary><b>Kapitel ' + K.nr + ' · ' + esc(K.title) + '</b> <span class="muted small">' + kd + '/' + KIDS[K.nr - 1].length + ' erledigt</span></summary>';
@@ -784,6 +833,8 @@ function teacher() {
     h += '<p class="small muted" style="margin-top:10px">grün = erledigt · gelb = in Arbeit oder Hilfen genutzt · rot = braucht Hilfe · weiß = offen</p><div class="row"><button data-close>Schließen</button><button class="ghost" id="stuPw">Passwort zurücksetzen</button><button class="ghost" id="stuDel">Aus der Liste entfernen</button></div>';
     dlg(h, d => { d.querySelector('.card').style.width = 'min(820px,100%)';
       d.querySelector('#stuPw').onclick = () => resetPw(id, p);
+      d.querySelector('#stuRel').onclick = e => { const b = e.target.closest('[data-rit]'); if (!b) return; toggleRel(id, b.dataset.rit); d.querySelector('#stuRel').innerHTML = relChips(id); };
+      d.querySelector('#stuRelReset').onclick = () => { delete saved.rel.per[id]; save2(); issueGrants([id]); renderMain(); d.querySelector('#stuRel').innerHTML = relChips(id); };
       d.querySelector('#stuG').onchange = e => { const g = e.target.value; if (g) saved.member[id] = g; else delete saved.member[id]; save2(); renderMain(); };
       d.querySelector('#stuDel').onclick = () => { pub.delete(id); priv.delete(id); if (client) { client.pub(base() + 'p/' + id, '', true); client.pub(base() + 'k/' + id, '', true); } persistData(); d.remove(); renderMain(); }; });
   }
@@ -838,6 +889,7 @@ function teacher() {
     h += '</div><div class="side">' + rightCol(pp) + '</div></div>';
     el.innerHTML = h; QR(joinUrl(), document.getElementById('qr'));
     el.onclick = e => {
+      const rb = e.target.closest('[data-rit]'); if (rb) return toggleRel(rb.dataset.rid, rb.dataset.rit);
       const st = e.target.closest('[data-stu]'); if (st) return studentDialog(st.dataset.stu);
       const td = e.target.closest('td[data-t]'); if (td) { detail = { tid: td.dataset.t, id: td.dataset.p }; document.getElementById('det').innerHTML = detailHtml(people()); document.getElementById('det').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
       const th = e.target.closest('[data-show]'); if (th) { detail = { tid: th.dataset.show }; if (view !== 'mx') { view = 'mx'; cfg.kap = TASK[detail.tid].k; layout(); } else { document.getElementById('det').innerHTML = detailHtml(people()); } const dd = document.getElementById('det'); dd && dd.scrollIntoView({ behavior: 'smooth' }); return; }
@@ -845,7 +897,7 @@ function teacher() {
     };
     const so = document.getElementById('ovSort'); if (so) so.onchange = () => { sortBy = so.value; renderMain(); };
     const cv = document.getElementById('ovCsv'); if (cv) cv.onclick = csv;
-    el.querySelectorAll('[data-rel]').forEach(cb => cb.onchange = () => { const k = +cb.dataset.rel; cfg.relK = cfg.relK.filter(x => x !== k); if (cb.checked) cfg.relK.push(k); pubCfg(); });
+    el.querySelectorAll('[data-relall]').forEach(b => b.onclick = () => setRelAll(b.dataset.relall === '1'));
     document.getElementById('msgS').onclick = () => { const t = document.getElementById('msgT').value.trim(); cfg.msg = t ? { t, at: Date.now() } : null; pubCfg(); };
     document.getElementById('msgD').onclick = () => { cfg.msg = null; document.getElementById('msgT').value = ''; pubCfg(); };
   }
@@ -885,7 +937,7 @@ function teacher() {
   function pubTop() { clearTimeout(topT); topT = setTimeout(() => { const t = computeTop().map(p => ({ dn: p.ps, n: p.n || 0, k: p.k || 0 })); const j = JSON.stringify(t); if (j !== lastTop) { lastTop = j; client && client.pub(base() + 't', j, true); } }, 600); }
   async function onMsg(t, p, bi) {
     const b = base(); if (!t.startsWith(b)) return;
-    if (t.startsWith(b + 's/')) { const id = t.slice(b.length + 2); if (!p) return; try { const d = JSON.parse(p); const old = TB[id] ? JSON.parse(TB[id]) : null; if (d && d.wp && d.d) { if (blobNewer(d, old)) { TB[id] = p; persistTB(); seenB.set(id, new Set()); } if (!old || !blobNewer(old, d)) { if (!seenB.has(id)) seenB.set(id, new Set()); seenB.get(id).add(bi); } } } catch (e) {} return; }
+    if (t.startsWith(b + 's/')) { const id = t.slice(b.length + 2); if (!p) return; try { const d = JSON.parse(p); const old = TB[id] ? JSON.parse(TB[id]) : null; if (d && d.wp && d.d) { if (blobNewer(d, old)) { TB[id] = p; persistTB(); seenB.set(id, new Set()); if (!old) issueGrants([id]); } if (!old || !blobNewer(old, d)) { if (!seenB.has(id)) seenB.set(id, new Set()); seenB.get(id).add(bi); } } } catch (e) {} return; }
     if (t.startsWith(b + 'p/')) { const id = t.slice(b.length + 2); if (!p) pub.delete(id); else { try { const d = JSON.parse(p); const old = pub.get(id); if (d && typeof d === 'object' && d.ps && (!old || (+d.u || 0) >= (old.u || 0))) pub.set(id, { ps: String(d.ps).slice(0, 20), j: +d.j || 0, am: d.am || {}, hh: d.hh || {}, n: +d.n || 0, k: +d.k || 0, u: +d.u || 0, last: String(d.last || '').slice(0, 16) }); } catch (e) {} } persistData(); scheduleRender(); pubTop(); }
     else if (t.startsWith(b + 'k/')) { const id = t.slice(b.length + 2); if (!p) { priv.delete(id); persistData(); return; } try { const d = JSON.parse(p); const key = await deriveKey(KEYS.priv, d.pk); const o = await open_(key, d.box); priv.set(id, { vn: String(o.vn || '').slice(0, 40) }); persistData(); scheduleRender(); } catch (e) {} }
   }
